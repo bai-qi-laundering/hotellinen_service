@@ -646,8 +646,11 @@
                 xidasiOpening = true;
                 const opening = ++xidasiOpeningSequence;
                 showToast('正在確認此飯店的批次日期…');
-                try { await InventorySave.withTimeout(window.startInventoryBatchState(baseName),15000,'批次日期讀取逾時'); }
-                catch (error) { window.stopInventoryBatchState();showMessage('批次日期讀取失敗，請重新開啟飯店：' + error.message); return; }
+                try {
+                    await InventorySave.withTimeout(window.refreshDeliverySchedules(),15000,'收送日設定讀取逾時');
+                    await InventorySave.withTimeout(window.startInventoryBatchState(baseName),15000,'批次日期讀取逾時');
+                }
+                catch (error) { window.stopInventoryBatchState();showMessage('收送日或批次日期讀取失敗，請重新開啟飯店：' + error.message); return; }
                 finally { xidasiOpening = false; }
                 if (opening !== xidasiOpeningSequence || document.getElementById('homeView').classList.contains('hidden')) return;
             }
@@ -1423,6 +1426,30 @@
                 };
 
                 let stopInventoryBatch=null;
+                // Read the live schedule before opening a hotel; a spreadsheet edit must
+                // not wait for a separate full inventory-template synchronization.
+                let deliveryScheduleRefresh=null,deliveryScheduleCheckedAt=0;
+                window.refreshDeliverySchedules=function(){
+                    if(deliveryScheduleRefresh&&(!deliveryScheduleCheckedAt||Date.now()-deliveryScheduleCheckedAt<60000))return deliveryScheduleRefresh;
+                    deliveryScheduleRefresh=(async()=>{
+                        const read=async action=>{
+                            const response=await fetch(`${API_URL}?action=${action}&t=${Date.now()}`);
+                            if(!response.ok)throw new Error('收送日試算表讀取失敗');
+                            return response.json();
+                        };
+                        let data=await read('getDeliverySchedules');
+                        if(!Array.isArray(data.deliverySchedules))data=await read('getInventoryData');
+                        if(!Array.isArray(data.deliverySchedules))throw new Error(data.error||'試算表沒有回傳收送日設定');
+                        const schedules=validateDeliverySchedules(data.deliverySchedules);
+                        if(JSON.stringify(schedules)!==JSON.stringify(deliverySchedules)){
+                            await setDoc(doc(db,'inventory_config','master_template'),{deliverySchedules:schedules},{merge:true});
+                            deliverySchedules=schedules;
+                            saveToLocal();
+                        }
+                        deliveryScheduleCheckedAt=Date.now();
+                    })().catch(error=>{deliveryScheduleRefresh=null;throw error;});
+                    return deliveryScheduleRefresh;
+                };
                 window.stopInventoryBatchState=function(){
                     if(stopInventoryBatch)stopInventoryBatch();stopInventoryBatch=null;inventoryBatchState=null;
                 };
