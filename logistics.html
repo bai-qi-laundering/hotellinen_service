@@ -106,9 +106,9 @@
             box.appendChild(button);
         }, 20000);
     </script>
-    <script src="scoped-reads.js?v=20261119-read2"></script>
-    <script src="firebase-signature/functions/lib/flower-branch.js?v=20261128-one-doc"></script>
-    <script src="flower-receipts.js?v=20261128-one-doc"></script>
+    <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
+    <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
+    <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
     <script src="receipt-inventory-read.js?v=20261022-fast-open"></script>
     <script src="inventory-batch-state.js?v=20261128-h2o-uniform"></script>
     <script type="module">
@@ -528,9 +528,8 @@
                     const d = docSnap.data();
                     const hotelStr = FlowerReceipts.inventoryHotel(d.hotel || d.hotelKeyword || d.hotelName || "");
                     
-                    if (hotelStr.includes(currentHotel)) {
-                        let deptName = hotelStr.replace(currentHotel, "").trim();
-                        if (deptName === "") deptName = "房務";
+                    const deptName = FlowerReceipts.departmentUnder(currentHotel, hotelStr);
+                    if (deptName) {
 
                         const processInvItem = (itemData) => {
                             let itemName = itemData.itemName || itemData.item || itemData.name;
@@ -564,7 +563,7 @@
                     addInventoryQuantity(inventoryMap,outletKeys,key,{...row},outlet);
                 });
 
-                const hotelLogDocs = logSnap.docs.filter(snapshot => !['花季','富野'].includes(currentHotel) || String(snapshot.data().hotelKeyword || '').normalize('NFKC').replace(/\s/g,'').startsWith(currentHotel));
+                const hotelLogDocs = logSnap.docs.filter(snapshot => FlowerReceipts.hotelOwns(currentHotel, snapshot.data().hotelKeyword, snapshot.data().deptName));
                 flowerReceiptIds = new Map();
                 hotelLogDocs.forEach(snapshot => {
                     const data = snapshot.data(), branch = FlowerReceipts.identity(data.hotelKeyword, data.deptName);
@@ -804,11 +803,12 @@
                 let isSynced = groupedData[dept].isSynced;
                 let localItemOrder = {};
                 if (masterTemplate && masterTemplate.length > 0) {
+                    const templateHotel = t => FlowerReceipts.hotelOwns(currentHotel, t.baseName, t.deptName || '') || FlowerReceipts.hotelOwns(currentHotel, t.hotel, t.deptName || '');
                     let matchedItems = masterTemplate.filter(t => 
-                        (t.baseName === currentHotel || (t.hotel && t.hotel.includes(currentHotel))) && 
+                        templateHotel(t) && 
                         ((t.deptName || "房務") === dept || (t.deptName === "" && dept === "房務") || (t.hotel && t.hotel.includes(dept)))
                     );
-                    if (matchedItems.length === 0) matchedItems = masterTemplate.filter(t => t.baseName === currentHotel || (t.hotel && t.hotel.includes(currentHotel)));
+                    if (matchedItems.length === 0) matchedItems = masterTemplate.filter(templateHotel);
                     matchedItems.forEach((t, idx) => { if (localItemOrder[t.item] === undefined) localItemOrder[t.item] = idx; });
                 }
 

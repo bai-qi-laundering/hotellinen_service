@@ -116,6 +116,82 @@
         if (name === '日航 休閒中心 特處') return ['日航休閒中心 特處'];
         return [];
     }
+    function spacedPrefix(openHotel, storedHotel) {
+        const key = String(openHotel || '').trim().normalize('NFKC');
+        const text = String(storedHotel || '').trim().normalize('NFKC');
+        if (!key || !text) return false;
+        if (text === key) return true;
+        const next = text.slice(key.length, key.length + 1);
+        return text.startsWith(key) && (next === ' ' || next === '\u3000');
+    }
+    // 查詢用的飯店名。只有已知別名才跨名稱；富野汽旅的回洗不會因此變成富野。
+    function queryHotels(hotel, dept) {
+        const names = new Set();
+        const add = value => {
+            const text = String(value || '').trim();
+            if (text) names.add(text);
+        };
+        add(hotel);
+        const id = identity(hotel, dept);
+        if (!id) return [...names];
+        add(id.hotelKeyword);
+        if (id.hotelKeyword === '富野' && clean(id.deptName) === '汽旅房務') {
+            add('富野');
+            add('富野汽旅');
+            add('富野 汽旅');
+        }
+        if (id.hotelKeyword === '花季') {
+            add('花季');
+            if (id.building) {
+                add('花季' + id.building + '館');
+                add('花季 ' + id.building + '館');
+            }
+        }
+        if (id.hotelKeyword === '承億' && (clean(id.deptName) === '健身房' || clean(id.deptName) === '休閒')) {
+            add('承億');
+            add('承億' + id.deptName);
+        }
+        if (id.hotelKeyword === '日航' && clean(id.deptName).startsWith('休閒中心')) {
+            add('日航');
+            add('日航休閒中心');
+            add('日航休閒');
+            add('日航 休閒中心');
+        }
+        return [...names];
+    }
+    // 開啟的飯店是否擁有這筆庫存或物流。相等、空白後的部門，或既有別名才算。
+    // 「富野」不是「富野汽旅」的前綴；花季 A/C、承億健身房／休閒、日航休閒中心仍折回母飯店。
+    function hotelOwns(openHotel, storedHotel, storedDept) {
+        const open = String(openHotel || '').trim();
+        const stored = String(storedHotel || '').trim();
+        if (!open || !stored) return false;
+        if (spacedPrefix(open, stored)) return true;
+        const dept = String(storedDept ?? '');
+        // 空白部門才沿用「富野汽旅＝汽旅房務」；有寫回洗時不能退回那個空白別名。
+        const folded = identity(stored, dept) || (!clean(dept) ? identity(stored, '') : null);
+        if (folded && queryHotels(stored, identity(stored, dept) ? dept : '').some(name => clean(name) === clean(open))) return true;
+        const parent = statementParent(stored);
+        return !!(parent && clean(parent) === clean(open));
+    }
+    function departmentUnder(openHotel, hotelStr) {
+        if (!hotelOwns(openHotel, hotelStr, '')) return '';
+        const open = String(openHotel || '').trim().normalize('NFKC');
+        const stored = String(hotelStr || '').trim().normalize('NFKC');
+        if (stored === open) return '房務';
+        if (stored.startsWith(open)) {
+            const next = stored.slice(open.length, open.length + 1);
+            if (next === ' ' || next === '\u3000') return stored.slice(open.length).trim() || '房務';
+        }
+        const folded = identity(stored, '');
+        if (folded && clean(folded.hotelKeyword) === clean(open)) return folded.deptName || '房務';
+        if (folded && folded.building && clean(open) === clean('花季' + folded.building + '館')) {
+            return String(folded.deptName || '').replace(new RegExp('^' + folded.building + '館\\s*'), '').trim() || '房務';
+        }
+        if (folded && clean(folded.hotelKeyword) === '承億' && clean(open) === clean('承億' + folded.deptName)) return '房務';
+        if (folded && clean(folded.hotelKeyword) === '日航' && clean(open).startsWith('日航休閒')) return folded.deptName || '房務';
+        if (folded && clean(folded.hotelKeyword) === '富野' && clean(open) === '富野汽旅') return '房務';
+        return folded?.deptName || '房務';
+    }
     function halfwidth(value) {
         return String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     }
@@ -289,7 +365,7 @@
     root.FlowerBranch = {
         identity, inventoryHotel, batchKey, statementParent, logisticsLookupKeywords,
         priceLookupLabels, canonicalWrite, receiptDocId, variantReceiptIds, chooseReceiptId,
-        collapse, foldForBilling, billedQty,
+        queryHotels, hotelOwns, departmentUnder, collapse, foldForBilling, billedQty,
         get quantityWarnings() { return quantityWarnings; },
     };
 })(typeof globalThis === 'object' ? globalThis : this);

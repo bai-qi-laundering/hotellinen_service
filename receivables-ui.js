@@ -2,9 +2,9 @@ import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manu
 import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261128-manual-invoice';
 import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261102-void';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261128-dispatch-search';
-import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261128-dispatch-search';
+import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
 import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261128-yiguan-email';
-import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261128-yiguan-email';
+import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
 import {ledgerInvoiceLines} from './firebase-signature/functions/lib/einvoice-failure.js?v=20261128-invoice-date';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js';

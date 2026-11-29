@@ -71,6 +71,13 @@ export function statementHotelKey(hotel) {
  if (key.includes('H2O') && key.includes('西餐')) return 'H2O';
  return key;
 }
+function billingLabelOwns(hotel, label) {
+ const key=String(hotel||'').trim().normalize('NFKC');
+ const name=String(label||'').trim().normalize('NFKC');
+ if(!key||!name) return false;
+ if(key===name) return true;
+ return key.startsWith(name+' ')||key.startsWith(name+'　');
+}
 export function settlementGroup(hotel, groups={}) {
  const name=String(hotel||'').trim();
  if(!name) return '';
@@ -79,9 +86,12 @@ export function settlementGroup(hotel, groups={}) {
  if (pinned) return pinned;
  const saved=assignedGroup(name, groups);
  if(saved.set) return saved.value;
- if(group25th.some(x=>key.includes(x))) return '25th';
- if(groupEndOfMonth.some(x=>key.includes(x))) return 'month';
- if(group1st.some(x=>key.includes(x))) return '1st';
+ const parent=globalThis.FlowerBranch?.statementParent?.(key);
+ const folded=parent||key;
+ const owns=label=>billingLabelOwns(folded, label)||billingLabelOwns(key, label);
+ if(group25th.some(owns)) return '25th';
+ if(groupEndOfMonth.some(owns)) return 'month';
+ if(group1st.some(owns)) return '1st';
  return '';
 }
 export function closingPeriod(hotel, date, groups={}) {

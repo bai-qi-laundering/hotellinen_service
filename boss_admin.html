@@ -388,10 +388,10 @@
         </div>
         <pre id="flowerCleanupOutput" class="whitespace-pre-wrap"></pre>
     </section>
-    <script src="scoped-reads.js?v=20261119-read2"></script>
-    <script src="firebase-signature/functions/lib/flower-branch.js?v=20261128-one-doc"></script>
+    <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
+    <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
     <script src="inventory-batch-state.js?v=20261128-h2o-uniform"></script>
-    <script src="flower-receipts.js?v=20261128-one-doc"></script>
+    <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
         import { reconcileRemovedSignature } from './inventory-batch-reconcile.js?v=20261126-rollback';
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
@@ -3078,7 +3078,8 @@
         let flowerCleanupPlan = [];
         window.previewFlowerCleanup = async function() {
             const output = document.getElementById('flowerCleanupOutput');
-            const cleanupHotel = document.getElementById('logFetchHotel').value.includes('富野') ? '富野' : '花季';
+            const cleanupText = document.getElementById('logFetchHotel').value;
+            const cleanupHotel = cleanupText.includes('富野汽旅') ? '富野汽旅' : cleanupText.includes('富野') ? '富野' : '花季';
             output.textContent = '正在查詢所有歷史' + cleanupHotel + '單據…';
             flowerCleanupPlan = [];
             try {
@@ -3087,7 +3088,7 @@
                 const groups = new Map();
                 snapshot.forEach(row => {
                     const data = row.data(), branch = FlowerReceipts.identity(data.hotelKeyword, data.deptName);
-                    if (!branch || data.manualDeletedReceipt) return;
+                    if (!branch || data.manualDeletedReceipt || !FlowerReceipts.hotelOwns(cleanupHotel, data.hotelKeyword, data.deptName)) return;
                     const date = standardizeDate(data.date);
                     const key = date + '_' + branch.deptName;
                     if (!groups.has(key)) groups.set(key, {date, branch, rows: []});

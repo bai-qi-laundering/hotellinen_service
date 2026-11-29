@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { customerOf, rowsForPeriod, statementHotelKey } from '../lib/auto-close.js';
 import { dueHotelKeywords } from '../lib/billing-schedule.js';
 import { signatureCoverage } from '../lib/billing-run.js';
-import { mergeSignedItems, statementCustomerKey } from '../lib/logistics-items.js';
+import { mergeSignedItems, receiptTemplateRows, statementCustomerKey } from '../lib/logistics-items.js';
+import { FALLBACK_HOTELS } from '../../../special-config.js';
 import { catalogPrice } from '../lib/price-catalog.js';
 
 const branch = globalThis.FlowerBranch;
@@ -375,6 +376,68 @@ test('same-day department aliases fold without adding, and a quantity mismatch k
     }).price, 13);
 });
 
+test('富野 and 富野汽旅 stay distinct, while known aliases still fold', () => {
+    assert.equal(branch.hotelOwns('富野', '富野汽旅', '回洗'), false);
+    assert.equal(branch.hotelOwns('富野汽旅', '富野', '回洗'), false);
+    assert.equal(branch.hotelOwns('富野', '富野汽旅 回洗', ''), false);
+    assert.equal(branch.departmentUnder('富野', '富野 回洗'), '回洗');
+    assert.equal(branch.departmentUnder('富野', '富野汽旅 回洗'), '');
+    assert.equal(branch.departmentUnder('富野汽旅', '富野汽旅 回洗'), '回洗');
+    assert.equal(branch.hotelOwns('富野', '富野汽旅', '房務'), true);
+    assert.equal(branch.hotelOwns('富野汽旅', '富野', '汽旅 房務'), true);
+    assert.deepEqual(branch.canonicalWrite('富野汽旅', '回洗'), { hotelKeyword: '富野汽旅', deptName: '回洗', building: '' });
+    assert.deepEqual(branch.canonicalWrite('富野', '回洗'), { hotelKeyword: '富野', deptName: '回洗', building: '' });
+    assert.notEqual(branch.receiptDocId('2026-11-20', '富野汽旅', '回洗'), branch.receiptDocId('2026-11-20', '富野', '回洗'));
+    assert.equal(branch.canonicalWrite('富野汽旅', '房務').hotelKeyword, '富野');
+    assert.equal(branch.canonicalWrite('富野汽旅', '房務').deptName, '汽旅 房務');
+    assert.equal(statementCustomerKey('富野汽旅', '富野汽旅 回洗', '回洗'), '富野汽旅');
+    assert.equal(statementCustomerKey('富野', '富野 回洗', '回洗'), '富野');
+    assert.equal(branch.hotelOwns('花季', '花季A館', '回洗'), true);
+    assert.equal(branch.hotelOwns('花季', '花季Ｃ館', '房務'), true);
+    assert.equal(branch.hotelOwns('花季A館', '花季C館', '房務'), false);
+    assert.equal(branch.hotelOwns('花季C館', '花季', 'A館 房務'), false);
+    assert.equal(branch.departmentUnder('花季', '花季A館 房務'), 'A館 房務');
+    assert.equal(branch.departmentUnder('花季A館', '花季A館 房務'), '房務');
+    assert.equal(branch.hotelOwns('承億', '承億健身房', '回洗'), true);
+    assert.equal(branch.hotelOwns('承億', '承億休閒', '休閒'), true);
+    assert.equal(branch.hotelOwns('承億', '承億藝術', '房務'), false);
+    assert.equal(branch.hotelOwns('日航', '日航休閒中心', '休閒中心'), true);
+    assert.equal(branch.hotelOwns('日航', '日航', '特處'), true);
+    assert.equal(branch.hotelOwns('日航休閒中心', '日航', '特處'), false);
+    assert.equal(branch.hotelOwns('日航', '日航休閒中心', '特處'), true);
+    assert.equal(branch.hotelOwns('驛館', '驛館餐廳', ''), false);
+    assert.equal(branch.hotelOwns('驛館', '驛館', '餐廳'), true);
+    assert.equal(statementCustomerKey('驛館', '驛館 餐廳', '餐廳'), '驛館-餐廳');
+    assert.equal(branch.hotelOwns('巨蛋', '巨蛋一般', '回洗'), false);
+    const template = [
+        { baseName: '富野', deptName: '回洗', hotel: '富野 回洗', item: '富野巾' },
+        { baseName: '富野汽旅', deptName: '回洗', hotel: '富野汽旅 回洗', item: '汽旅巾' },
+        { baseName: '富野汽旅', deptName: '房務', hotel: '富野汽旅 房務', item: '汽旅單' },
+    ];
+    assert.deepEqual([...receiptTemplateRows(template, '富野', '回洗')].map(row => row.item), ['富野巾']);
+    assert.deepEqual([...receiptTemplateRows(template, '富野汽旅', '回洗')].map(row => row.item), ['汽旅巾']);
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+    const signPage = fs.readFileSync(path.join(root, 'logistics.html'), 'utf8');
+    assert.match(signPage, /FlowerReceipts\.hotelOwns\(currentHotel/);
+    assert.match(signPage, /FlowerReceipts\.departmentUnder\(currentHotel/);
+    assert.doesNotMatch(signPage, /startsWith\(currentHotel\)/);
+});
+
+test('a shorter fallback hotel does not own a longer hotel except known folds', () => {
+    const allowed = new Set(['花季|花季A館', '花季|花季C館', '承億|承億休閒', '承億|承億健身房', '日航|日航休閒中心']);
+    const hotels = FALLBACK_HOTELS.map(name => String(name).normalize('NFKC'));
+    const pairs = [];
+    for (const short of hotels) {
+        for (const long of hotels) {
+            if (short === long || !long.startsWith(short)) continue;
+            pairs.push(short + '|' + long);
+            assert.equal(branch.hotelOwns(short, long, '回洗'), allowed.has(short + '|' + long), short + '|' + long);
+        }
+    }
+    assert.ok(pairs.includes('富野|富野汽旅'));
+    assert.ok(pairs.includes('巨蛋|巨蛋一般'));
+});
+
 test('the browser FlowerReceipts wrapper delegates to the shared module', () => {
     const context = vm.createContext({});
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -385,6 +448,8 @@ test('the browser FlowerReceipts wrapper delegates to the shared module', () => 
         ['a', snapshot('a', { date: '2026-11-19', hotelKeyword: '花季', deptName: 'A館 房務', clientSig: 'signed', items: [{ itemName: '浴巾', actualQty: 1 }] })],
         ['b', snapshot('b', { date: '2026-11-19', hotelKeyword: '花季Ａ館', deptName: '房務', items: [{ itemName: '浴巾', actualQty: 2 }] })],
     ]));
+    assert.equal(context.FlowerReceipts.hotelOwns('富野', '富野汽旅', '回洗'), false);
+    assert.equal(context.FlowerReceipts.departmentUnder('富野', '富野 回洗'), '回洗');
     assert.equal(folded.get('a').data().items[0].actualQty, 1);
     assert.ok(context.FlowerBranch.quantityWarnings.some(warning => warning.keptQty === 1 && warning.otherQty === 2));
 });
