@@ -260,12 +260,20 @@ function templateRows(template) {
 }
 
 // 與簽收頁相同：先對這家飯店、這個部門的範本，對不到再用這家飯店的品項。
-// 不把「日航」算進「日航休閒中心」，除非簽收頁那條包含條件也會算到。
+// 飯店名要用邊界或已知別名，不能用「富野」含到「富野汽旅」。
 export function receiptTemplateRows(template, hotelKeyword, deptName) {
     const items = templateRows(template);
     const hotel = String(hotelKeyword || '').trim();
     const dept = String(deptName ?? '').trim();
-    const matchesHotel = row => row?.baseName === hotel || (row?.hotel && String(row.hotel).includes(hotel));
+    const owns = globalThis.FlowerBranch?.hotelOwns;
+    const boundary = (value) => {
+        const text = String(value || '').trim().normalize('NFKC');
+        const open = hotel.normalize('NFKC');
+        return text === open || text.startsWith(open + ' ') || text.startsWith(open + '　');
+    };
+    const matchesHotel = row => owns
+        ? owns(hotel, row?.baseName, row?.deptName || '') || owns(hotel, row?.hotel, row?.deptName || '')
+        : boundary(row?.baseName) || boundary(row?.hotel);
     const matchesDept = row => {
         const templateDept = row?.deptName || '房務';
         return templateDept === dept || (row?.deptName === '' && dept === '房務') || (row?.hotel && dept && String(row.hotel).includes(dept));

@@ -2,9 +2,12 @@
 import './flower-branch.js';
 
 export function statementCustomerKey(parentCompany, hotelName = '', deptName = '') {
-    const branch = globalThis.FlowerBranch.identity(parentCompany, deptName)
-        || globalThis.FlowerBranch.identity(hotelName, '')
-        || globalThis.FlowerBranch.identity(parentCompany, '');
+    const namedDept = String(deptName || '').trim();
+    const identity = globalThis.FlowerBranch.identity;
+    // 空白部門才套「富野汽旅＝汽旅房務」。有部門時不能退回那個空白別名，否則回洗會併進富野。
+    const branch = identity(parentCompany, namedDept)
+        || identity(hotelName, namedDept)
+        || (!namedDept ? identity(hotelName, '') || identity(parentCompany, '') : null);
     const parent = branch ? branch.hotelKeyword : String(parentCompany || '').trim();
     const hotel=String(hotelName || parent).trim();
     const compact=value=>String(value || '').normalize('NFKC').replace(/[\s\-－_]/g,'').replace(/ㄧ/g,'一');
@@ -287,12 +290,13 @@ function templateRows(template) {
 }
 
 // 與簽收頁相同：先對這家飯店、這個部門的範本，對不到再用這家飯店的品項。
-// 不把「日航」算進「日航休閒中心」，除非簽收頁那條包含條件也會算到。
+// 飯店名要用邊界或已知別名，不能用「富野」含到「富野汽旅」。
 export function receiptTemplateRows(template, hotelKeyword, deptName) {
     const items = templateRows(template);
     const hotel = String(hotelKeyword || '').trim();
     const dept = String(deptName ?? '').trim();
-    const matchesHotel = row => row?.baseName === hotel || (row?.hotel && String(row.hotel).includes(hotel));
+    const matchesHotel = row => globalThis.FlowerBranch.hotelOwns(hotel, row?.baseName, row?.deptName || '')
+        || globalThis.FlowerBranch.hotelOwns(hotel, row?.hotel, row?.deptName || '');
     const matchesDept = row => {
         const templateDept = row?.deptName || '房務';
         return templateDept === dept || (row?.deptName === '' && dept === '房務') || (row?.hotel && dept && String(row.hotel).includes(dept));

@@ -205,10 +205,10 @@ import {
     statementDeleteConfirmText,
     statementInvoiceReviewPending,
 } from './statement-case.js?v=20261128-dispatch-search';
-import { createFirestoreRepository, createLocalRepository } from './statement-store.js?v=20261128-dispatch-search';
+import { createFirestoreRepository, createLocalRepository } from './statement-store.js?v=20261129-funo-kisen';
 import { handoffStatementFile, isPhoneShareDevice } from './statement-file-delivery.js?v=20261031-share-fix';
 import { storedInvoice } from './firebase-signature/functions/lib/einvoice-failure.js?v=20261126-invoice-date';
-import { mountUnsentDashboard } from './unsent-dashboard.js?v=20261128-dept-alias';
+import { mountUnsentDashboard } from './unsent-dashboard.js?v=20261129-funo-kisen';
 
 const params = new URLSearchParams(location.search);
 const localOnly = params.get('store') === 'local';

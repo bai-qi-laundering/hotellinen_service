@@ -19,12 +19,18 @@
  function names(rows,keyword,kind='inventory'){
   if(!norm(keyword))return null;
   const out=new Set();
+  const bases=new Set((rows||[]).map(row=>norm(row.baseName||row.hotel||'')));
+  const keywordIsHotel=bases.has(norm(keyword));
   for(const row of rows||[]){
    const base=String(row.baseName||row.hotel||'').trim(),dept=String(row.deptName||'房務').trim(),full=String(row.hotel||base+' '+dept).trim();
-   if(![base,full,base+' '+dept].some(s=>norm(s).includes(norm(keyword))))continue;
-   for(const label of kind==='logistics'?[base]:[full,base+' '+dept])for(const v of variants(label))out.add(v);
+   const branch=globalThis.FlowerBranch;
+   const owned=!!(branch?.hotelOwns?.(keyword, base, dept)||branch?.hotelOwns?.(keyword, full, dept));
+   const fragment=!keywordIsHotel && [base,full,base+' '+dept].some(s=>norm(s).includes(norm(keyword)));
+   if(!owned && !fragment)continue;
+   const labels=kind==='logistics'?[base]:[full,base+' '+dept];
+   if(owned && branch?.queryHotels)for(const name of branch.queryHotels(base, dept))labels.push(name);
+   for(const label of labels)for(const v of variants(label))out.add(v);
    if(norm(base).startsWith('花季'))for(const v of variants(kind==='logistics'?'花季':full))out.add(v);
-   if(norm(base+dept).includes('富野汽旅'))for(const label of kind==='logistics'?['富野','富野汽旅','富野 汽旅']:['富野 汽旅 房務','富野汽旅 房務'])for(const v of variants(label))out.add(v);
   }
   if(norm(keyword).startsWith('花季'))for(const v of variants('花季'))out.add(v);
   // A full hotel name that is no longer in the current template can still be queried.

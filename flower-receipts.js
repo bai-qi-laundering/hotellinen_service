@@ -10,5 +10,8 @@
         variantReceiptIds: (date, hotel, dept) => api.variantReceiptIds(date, hotel, dept),
         chooseReceiptId: (date, hotel, dept, existingIds) => api.chooseReceiptId(date, hotel, dept, existingIds),
         collapse: documents => api.collapse(documents),
+        queryHotels: (hotel, dept) => api.queryHotels(hotel, dept),
+        hotelOwns: (openHotel, storedHotel, storedDept) => api.hotelOwns(openHotel, storedHotel, storedDept),
+        departmentUnder: (openHotel, hotelStr) => api.departmentUnder(openHotel, hotelStr),
     };
 })(typeof globalThis === 'object' ? globalThis : this);
