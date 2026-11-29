@@ -218,7 +218,7 @@
     <script src="inventory-progress.js?v=20261123-after-pillowcase"></script>
     <script src="inventory-date-lock.js?v=20261122-record-completion"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261128-one-doc"></script>
-    <script src="inventory-batch-state.js?v=20261129-schedule-priority"></script>
+    <script src="inventory-batch-state.js?v=20261129-department-dates"></script>
     <script src="flower-receipts.js?v=20261128-one-doc"></script>
     <script src="sendwash-core.js?v=20261119-nikko"></script>
     <script src="sendwash-verification.js?v=20261123-shared-batch"></script>
@@ -422,9 +422,14 @@
 
         function getTargetDateStr(baseName, refDateStr, department, ignoreBatchState = false) {
             const shared=!ignoreBatchState&&InventoryBatchState.usesReceiptLock(baseName,department)&&activeBatchFor(baseName);
-            if(shared){const scheduleBase=batchScheduleBase(baseName);
-                return shared.lockedDate || InventoryBatchState.nextDate(shared.latestSignedReceiptDate,
-                    ref=>getTargetDateStr(scheduleBase,ref,InventoryBatchState.scheduleDepartment(scheduleBase,getDefaultDept(scheduleBase),deliverySchedules),true));}
+            if(shared){
+                const scheduleBase=batchScheduleBase(baseName);
+                const primary=InventoryBatchState.scheduleDepartment(scheduleBase,getDefaultDept(scheduleBase),deliverySchedules);
+                const selected=InventoryBatchState.scheduleDepartment(scheduleBase,department||primary,deliverySchedules);
+                return InventoryBatchState.departmentDate(shared,department||primary,primary,
+                    ref=>getTargetDateStr(scheduleBase,ref,selected,true),
+                    ref=>getTargetDateStr(scheduleBase,ref,primary,true));
+            }
             let d;
             if (refDateStr) {
                 const parts = refDateStr.split('-');
@@ -1515,8 +1520,11 @@
                     // A concurrent signature makes this transaction retry and recheck the locked date.
                     if(!snapshot.exists())return ()=>{};
                     const scheduleBase=batchScheduleBase(base);
+                    const primary=InventoryBatchState.scheduleDepartment(scheduleBase,getDefaultDept(scheduleBase),deliverySchedules);
+                    const selected=InventoryBatchState.scheduleDepartment(scheduleBase,row.deptName,deliverySchedules);
                     const patch=InventoryBatchState.validate(snapshot.data(),date,
-                        day=>getTargetDateStr(scheduleBase,day,InventoryBatchState.scheduleDepartment(scheduleBase,getDefaultDept(scheduleBase),deliverySchedules),true));
+                        day=>getTargetDateStr(scheduleBase,day,selected,true),
+                        row.deptName,primary,day=>getTargetDateStr(scheduleBase,day,primary,true));
                     return ()=>{if(patch)tx.set(ref,patch,{merge:true});};
                 };
 

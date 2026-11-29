@@ -34,7 +34,7 @@ test('fixed delivery schedule can still choose a later valid day',()=>{
 });
 test('one signature advances once; the other signature on the same car does not unlock',()=>{
  const first=batch.signedPatch(null,{date:'2026-11-23',id:'receipt-A'},1);
- assert.deepEqual(plain(first),{latestSignedReceiptDate:'2026-11-23',latestSignedReceiptId:'receipt-A',lockedDate:'',updatedAt:1});
+ assert.deepEqual(plain(first),{latestSignedReceiptDate:'2026-11-23',latestSignedReceiptId:'receipt-A',lockedDate:'',lockedDepartment:'',departmentLockedDates:null,updatedAt:1});
  assert.equal(batch.signedPatch({...first,lockedDate:'2026-11-24'},{date:'2026-11-23',id:'receipt-B'},2),null);
  assert.equal(batch.signedPatch(first,{date:'2026-11-22',id:'older'},2),null);
  assert.equal(batch.signedPatch({...first,lockedDate:'2026-11-24'},{date:'2026-11-24',id:'next'},3).lockedDate,'');
@@ -61,7 +61,7 @@ test('a hotel sheet schedule takes priority over its default department and code
  const sendwash=require('../sendwash-core.js');
  const scheduled=batch.scheduleDepartment('驛館','房務',rows);
  assert.equal(scheduled,'房務');
- assert.equal(batch.scheduleDepartment('驛館','房務',[{...rows[0],department:'制服'}]),'制服');
+ assert.equal(batch.scheduleDepartment('驛館','房務',[{...rows[0],department:'制服'}]),'房務');
  assert.equal(sendwash.targetDate('驛館',scheduled,'2026-11-29',rows),'2026-12-01');
  assert.equal(batch.scheduleDepartment('驛館','房務',[]),'房務');
  assert.equal(sendwash.targetDate('驛館','房務','2026-11-29',[]),'2026-11-30');
@@ -71,6 +71,32 @@ test('a hotel sheet schedule takes priority over its default department and code
  assert.equal((page.match(/InventoryBatchState\\.scheduleDepartment\\(scheduleBase,getDefaultDept\\(scheduleBase\\),deliverySchedules\\)/g)||[]).length,2);
  assert.ok(page.includes('await InventorySave.withTimeout(window.refreshDeliverySchedules()'));
  assert.ok(page.includes("read('getDeliverySchedules')"));
+});
+
+test('驛館 法餐 11/28 signing opens Tuesday 12/1 even when room opens Sunday 11/29',()=>{
+ const sendwash=require('../sendwash-core.js');
+ const schedules=[
+  {hotel:'驛館',department:'房務',days:[0,2,4,6],rule:'收件後的下一個收送日'},
+  {hotel:'驛館',department:'法餐',days:[2,4,6],rule:'收件後的下一個收送日'}
+ ];
+ const target=dept=>day=>sendwash.targetDate('驛館',dept,day,schedules);
+ const initial={latestSignedReceiptDate:'2026-11-28',lockedDate:''};
+ assert.equal(batch.departmentDate(initial,'房務','房務',target('房務'),target('房務')),'2026-11-29');
+ assert.equal(batch.departmentDate(initial,'法餐','房務',target('法餐'),target('房務')),'2026-12-01');
+ assert.throws(()=>batch.validate(initial,'2026-11-29',target('法餐'),'法餐','房務',target('房務')),/2026-12-01/);
+ const first=batch.validate(initial,'2026-11-29',target('房務'),'房務','房務',target('房務'));
+ const roomLocked={...initial,...first};
+ assert.equal(batch.departmentDate(roomLocked,'法餐','房務',target('法餐'),target('房務')),'2026-12-01');
+ const restaurant=batch.validate(roomLocked,'2026-12-01',target('法餐'),'法餐','房務',target('房務'));
+ assert.deepEqual(plain(restaurant.departmentLockedDates),{'法餐':'2026-12-01'});
+ assert.equal(batch.validate({...roomLocked,departmentLockedDates:restaurant.departmentLockedDates},'2026-12-01',target('法餐'),'法餐','房務',target('房務')),null);
+ const restaurantFirst={...initial,...batch.validate(initial,'2026-12-01',target('法餐'),'法餐','房務',target('房務'))};
+ assert.equal(batch.departmentDate(restaurantFirst,'房務','房務',target('房務'),target('房務')),'2026-11-29');
+ assert.equal(batch.validate(restaurantFirst,'2026-11-29',target('房務'),'房務','房務',target('房務')).departmentLockedDates['房務'],'2026-11-29');
+ assert.equal(batch.departmentDate({...initial,lockedDate:'2026-11-29'},'法餐','房務',target('法餐'),target('房務')),'2026-12-01');
+ assert.equal(batch.departmentDate({...initial,lockedDate:'2026-11-30'},'法餐','房務',target('法餐'),target('房務')),'2026-11-30');
+ const next=batch.signedPatch({...roomLocked,departmentLockedDates:restaurant.departmentLockedDates},{date:'2026-11-29',id:'receipt-next'},2);
+ assert.equal(next.departmentLockedDates,null);
 });
 
 test('H2O uniform bypasses the shared receipt date while the other departments remain locked',()=>{
