@@ -12,6 +12,13 @@
   return name;
  };
  const usesReceiptLock=(base,department)=>!(normalize(base)==='H2O' && /^制服(?:部)?$/.test(normalize(department)));
+ const scheduleDepartment=(base,preferred,schedules)=>{
+  const configured=(Array.isArray(schedules)?schedules:[]).filter(row=>
+   key(row.hotel)===key(base)&&usesReceiptLock(base,row.department));
+  const dept=value=>normalize(value).replace(/^(房務|餐飲)部$/,'$1');
+  const matching=configured.find(row=>dept(row.department)===dept(preferred));
+  return matching?.department||configured[0]?.department||preferred;
+ };
  const day=value=>{const m=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:'';};
  const addDays=(value,amount)=>{const [y,m,d]=value.split('-').map(Number),date=new Date(y,m-1,d);date.setDate(date.getDate()+amount);return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;};
  function nextDate(receiptDate,targetForDay){
@@ -36,6 +43,6 @@
   if(day(date)!==expected)throw Error(`此飯店目前只能寫入 ${expected} 的單據，請返回重新開啟飯店`);
   return state.lockedDate?null:{lockedDate:expected,lockedAt:Date.now()};
  }
- const api={key,usesReceiptLock,day,nextDate,signedPatch,validate};
+ const api={key,usesReceiptLock,scheduleDepartment,day,nextDate,signedPatch,validate};
  if(typeof module==='object'&&module.exports)module.exports=api;else root.InventoryBatchState=api;
 })(typeof window==='object'?window:globalThis);

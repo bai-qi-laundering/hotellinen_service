@@ -56,6 +56,23 @@ test('receipt and all inventory save routes use the shared state',()=>{
  assert.match(sendwash,/window\.inventoryBatchGuard\(tx,date,hotel\)/);
 });
 
+test('a hotel sheet schedule takes priority over its default department and code fallback',()=>{
+ const rows=[{hotel:'驛館',department:'房務',days:[0,2,4,6],rule:'收件後的下一個收送日'}];
+ const sendwash=require('../sendwash-core.js');
+ const scheduled=batch.scheduleDepartment('驛館','房務',rows);
+ assert.equal(scheduled,'房務');
+ assert.equal(batch.scheduleDepartment('驛館','房務',[{...rows[0],department:'制服'}]),'制服');
+ assert.equal(sendwash.targetDate('驛館',scheduled,'2026-11-29',rows),'2026-12-01');
+ assert.equal(batch.scheduleDepartment('驛館','房務',[]),'房務');
+ assert.equal(sendwash.targetDate('驛館','房務','2026-11-29',[]),'2026-11-30');
+ assert.equal(batch.scheduleDepartment('驛館','房務',[{...rows[0],department:'房務部'},...rows]),'房務部');
+ assert.equal(batch.scheduleDepartment('H2O','房務',[{...rows[0],hotel:'H2O',department:'制服'}]),'房務');
+ const page=fs.readFileSync('index.html','utf8');
+ assert.equal((page.match(/InventoryBatchState\\.scheduleDepartment\\(scheduleBase,getDefaultDept\\(scheduleBase\\),deliverySchedules\\)/g)||[]).length,2);
+ assert.ok(page.includes('await InventorySave.withTimeout(window.refreshDeliverySchedules()'));
+ assert.ok(page.includes("read('getDeliverySchedules')"));
+});
+
 test('H2O uniform bypasses the shared receipt date while the other departments remain locked',()=>{
  assert.equal(batch.usesReceiptLock('H2O','制服'),false);
  assert.equal(batch.usesReceiptLock('Ｈ２Ｏ','制服部'),false);
