@@ -1,5 +1,5 @@
 import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manual-invoice';
-import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-bos22';
+import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-issuer-sheet';
 import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261102-void';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
@@ -23,6 +23,7 @@ const normalizeName=s=>String(s||'').normalize('NFKC').replace(/[\s\-－＋+／/
 let clientSheetRows=null;
 function customerConfig(c){
  const name=normalizeName(c.customerKey),l=ledger(c);
+ if(!Array.isArray(clientSheetRows))return {issuer:'未設定開票公司',method:c.collectionRecord?.paymentMethod||'',order:9999,title:'',taxId:'',invoiceMethod:'blocked',companyLabel:'開票公司無法確認',canonicalName:'',error:'客戶資料表沒有讀到，無法確認開票公司。請稍後再試。'};
  const resolved=resolveInvoiceIssuer(c.customerKey,{taxId:l?.snapshot?.profile?.taxId,title:l?.snapshot?.profile?.name,rows:clientSheetRows});
  if(resolved.error)return {issuer:'未設定開票公司',method:c.collectionRecord?.paymentMethod||'',order:9999,title:'',taxId:'',invoiceMethod:'blocked',companyLabel:'開票公司無法辨識',canonicalName:'',error:resolved.error};
  const exact=PAYMENT_CONFIG.find(row=>normalizeName(row.name)===name)||(resolved.canonicalName?PAYMENT_CONFIG.find(row=>normalizeName(row.name)===normalizeName(resolved.canonicalName)):null);
@@ -152,10 +153,11 @@ async function reload(){
  }
  const token=++sequence;available=false;$('uninvoiced').textContent='—';$('unpaid').textContent='—';$('list').textContent='讀取中…';$('message').textContent='';
  try{
+ try{clientSheetRows=await loadClientRows();}catch{clientSheetRows=null;}
  const result=await timeout(repo.list({skipFlush:true,month:$('month').value,keyword:$('search').value.trim(),customerNames:PAYMENT_CONFIG.map(row=>row.name)}));
  if(token!==sequence)return;
  if(result.fromCache||result.cloudError)throw Error('雲端讀取未完成，暫不判定開票，請重新整理。');cases=result.cases.filter(c=>!c.cloudPending);available=true;
- $('message').textContent='只列出已登記寄送的對帳單；重寄後沿用同一筆貨款更新金額。'+(result.cases.some(c=>c.cloudPending)?' 部分資料尚未同步，暫不提供這些帳單的貨款操作。':'');render();
+ $('message').textContent='只列出已登記寄送的對帳單；重寄後沿用同一筆貨款更新金額。'+(Array.isArray(clientSheetRows)?'':' 客戶資料表沒有讀到，開票公司暫時無法確認。')+(result.cases.some(c=>c.cloudPending)?' 部分資料尚未同步，暫不提供這些帳單的貨款操作。':'');render();
  }catch(e){if(token===sequence){$('message').textContent=e.message;$('list').textContent='讀取未完成，請重試。';}}
 }
 let selected=null,action='';
@@ -205,7 +207,7 @@ async function open(id,type){
  setSave('儲存');
  let details;
  if(type==='invoice'){
-  try{clientSheetRows=await loadClientRows();}catch{/* 內建開票公司仍可用 */}
+  try{clientSheetRows=await loadClientRows();}catch(error){$('message').textContent='客戶資料表沒有讀到，無法確認開票公司。請稍後再試。';return;}
   try{details=invoiceDetails(selected);}
   catch(error){$('message').textContent=error.message;return;}
  }
