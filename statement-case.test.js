@@ -17,7 +17,9 @@ import {
     statementDeleteBlockReason,
     statementDeleteConfirmText,
     statementFileBase,
+    statementFileLabel,
 } from './statement-case.js';
+import { statementFileBase as cloudFileBase } from './firebase-signature/functions/lib/statement-case.js';
 import { createFirestoreRepository, createLocalRepository } from './statement-store.js';
 import { ledger } from './receivables-core.js';
 
@@ -201,8 +203,15 @@ test('對帳單畫面與 Excel 用同一份品項、數量與含稅金額', asyn
     const html = renderStatementHtml(snapshot);
     assert.match(html, /驗證飯店股份有限公司/);
     assert.equal(dispatchHotelName({ customerKey: '天慕', customerName: '天慕股份有限公司' }), '天慕');
-    assert.equal(statementFileBase(snapshot), '百麒國際股份有限公司對帳單_驗證飯店_20261025');
-    assert.equal(statementFileBase(snapshot).includes('股份有限公司對帳單_驗證飯店股份有限公司'), false);
+    assert.equal(statementFileBase(snapshot), '驗證飯店_11510');
+    assert.equal(cloudFileBase(snapshot), statementFileBase(snapshot));
+    assert.equal(statementFileLabel(snapshot), '驗證飯店');
+    assert.equal(statementFileBase(snapshot).includes('驗證飯店股份有限公司'), false);
+    assert.equal(statementFileBase({ customerKey: '承億', endDate: '2026-11-25', profile: { name: '承億酒店(股)公司' } }), '承億_11511');
+    assert.equal(statementFileBase({ customerKey: '承億', endDate: '2027-03-31' }), '承億_11603');
+    assert.equal(statementFileBase({ customerKey: '驛館-餐廳', endDate: '2026-11-25', profile: { name: '御盟國際驛館(股)公司高雄營業所' } }), '驛館餐廳_11511');
+    assert.equal(statementFileBase({ customerKey: '然一-客衣', endDate: '2026-11-25' }), '然一客衣_11511');
+    assert.equal(statementFileBase({ customerKey: '承億/A:館', endDate: '2026-11-25' }), '承億A館_11511');
     assert.match(html, /浴巾/);
     assert.match(html, /2,100/);
     assert.doesNotMatch(html, /示範/);

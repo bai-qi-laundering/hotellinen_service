@@ -78,7 +78,7 @@ test('電腦即使 canShare 為 true 也只下載，不開啟分享', async () =
         format: 'xlsx',
         mobile: false,
         file: { name: 'a.xlsx' },
-        filename: '百麒國際股份有限公司對帳單_驗證飯店_20261025.xlsx',
+        filename: '驗證飯店_11510.xlsx',
         canShare: () => true,
         share() {
             events.push('share');

@@ -750,9 +750,13 @@ test('手開發票不能從這裡作廢，連線測試只查不開票', async ()
     assert.equal(calls.some(call => call.path === '/openInvoice'), false);
 });
 
-test('手開客戶向汎宇開立會被拒絕，也不會送出', async () => {
-    const keys = ['承億', '花季', '花季Ａ館', '巨蛋', '老新', '永心', '福客來', '林森', '南北樓', '建工', '逢友園', '雅樂十刻', '雅樂廚苑', '萬樂國際餐飲'];
-    for (const customerKey of keys) {
+test('手開客戶向汎宇開立會被拒絕，空白開票公司則改走百麒國際', async () => {
+    const manualIssuer = {
+        承億: '百麒', 花季: '百麒', '花季Ａ館': '百麒', 巨蛋: '百富',
+        老新: '日聖', 永心: '日聖', 福客來: '日聖', 林森: '日聖', 南北樓: '日聖',
+        建工: '日聖', 逢友園: '日聖', 雅樂十刻: '日聖', 雅樂廚苑: '日聖', 萬樂國際餐飲: '日聖',
+    };
+    for (const [customerKey, issuer] of Object.entries(manualIssuer)) {
         const doc = statementDoc();
         doc.customerKey = customerKey;
         doc.versions[0].snapshot.customerKey = customerKey;
@@ -760,25 +764,47 @@ test('手開客戶向汎宇開立會被拒絕，也不會送出', async () => {
         const db = memoryFirestore({ [`statement_cases/${id}`]: doc });
         const { calls, send } = gateway(() => { throw new Error('不該送出'); });
         await assert.rejects(
-            () => issueStatement({ db, send, creds, caseId: id, version: 1, actor: 'staff@baiqi.test', clock }),
+            () => issueStatement({
+                db, send, creds, caseId: id, version: 1, actor: 'staff@baiqi.test', clock,
+                clients: [['飯店名稱', '開票公司'], [customerKey, issuer]],
+            }),
             /不能向汎宇開立/,
         );
         assert.equal(calls.length, 0);
         assert.equal(db.read(`statement_cases/${id}`).invoiceNumber, undefined);
     }
-    const overridden = statementDoc();
-    overridden.customerKey = '承億';
-    overridden.versions[0].snapshot.customerKey = '承億';
-    const db = memoryFirestore({ 'statement_cases/manual-sheet': overridden });
-    const { calls, send } = gateway(() => { throw new Error('不該送出'); });
+    function chengyiDoc() {
+        const doc = statementDoc();
+        doc.customerKey = '承億';
+        doc.versions[0].snapshot.customerKey = '承億';
+        return doc;
+    }
+    const db = memoryFirestore({ 'statement_cases/manual-sheet': chengyiDoc() });
+    const { calls, send } = gateway(path => (path === '/openInvoice' ? issuedBody() : null));
+    const issued = await issueStatement({
+        db, send, creds, caseId: 'manual-sheet', version: 1, actor: 'staff@baiqi.test', clock,
+        clients: [['飯店名稱', '開票公司'], ['承億', '百麒國際']],
+    });
+    assert.equal(issued.invoiceNumber, 'AB12345678');
+    assert.equal(calls.some(call => call.path === '/openInvoice'), true);
+    const blankDb = memoryFirestore({ 'statement_cases/manual-blank': chengyiDoc() });
+    const blankSend = gateway(path => (path === '/openInvoice' ? issuedBody() : null));
+    const blankIssued = await issueStatement({
+        db: blankDb, send: blankSend.send, creds, caseId: 'manual-blank', version: 1, actor: 'staff@baiqi.test', clock,
+        clients: [['飯店名稱', '開票公司'], ['承億', '']],
+    });
+    assert.equal(blankIssued.invoiceNumber, 'AB12345678');
+    assert.equal(blankSend.calls.some(call => call.path === '/openInvoice'), true);
+    const unknownDb = memoryFirestore({ 'statement_cases/manual-unknown': chengyiDoc() });
+    const unknownSend = gateway(() => { throw new Error('不該送出'); });
     await assert.rejects(
         () => issueStatement({
-            db, send, creds, caseId: 'manual-sheet', version: 1, actor: 'staff@baiqi.test', clock,
-            clients: [['飯店名稱', '開票公司'], ['承億', '百麒國際']],
+            db: unknownDb, send: unknownSend.send, creds, caseId: 'manual-unknown', version: 1, actor: 'staff@baiqi.test', clock,
+            clients: [['飯店名稱', '開票公司'], ['承億', '其他公司']],
         }),
-        /百麒（手開）/,
+        /無法辨識/,
     );
-    assert.equal(calls.length, 0);
+    assert.equal(unknownSend.calls.length, 0);
 });
 
 test('作廢失敗時把 statusDesc 丟回，帳單維持已開票', async () => {

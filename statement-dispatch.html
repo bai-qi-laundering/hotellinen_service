@@ -136,7 +136,7 @@ p{line-height:1.6}
   <div>
    <div class="eyebrow">BAI QI · FINANCE</div>
    <h1>對帳單送件中心</h1>
-   <div class="muted" style="font-size:13px">核對同一份帳單 · 取得 Excel 或 PDF · 用 LINE 寄出後登記</div>
+   <div class="muted" style="font-size:13px">核對同一份帳單 · 按傳送 · LINE 或 Email 都要您確認後才寄出</div>
   </div>
   <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">
    <div class="live">正式送件清單</div>
@@ -148,7 +148,7 @@ p{line-height:1.6}
  <div class="intro">
   <div>
    <h2 style="font-size:19px;margin-bottom:5px">待處理帳單</h2>
-   <p class="muted" style="font-size:13px;margin-top:0">這裡是財務系統按「產生對帳單」後送過來的帳單。系統不會自動傳 LINE。下載或打開分享，都不算寄出，要等您傳完再按「我已寄出」。產生錯的可以按刪除，送件中心和貨款登記會一起拿掉；已經開發票或已經入帳的不能刪。</p>
+   <p class="muted" style="font-size:13px;margin-top:0">這裡是財務系統按「產生對帳單」後送過來的帳單。傳送方式看客戶資料表的「傳送方式」：email 寄到「對帳單信箱」，那一格空白才用電子信箱；LINE 就準備檔案給您傳。空白則看有沒有填 LINE 收件名稱。系統不會自動寄出。下載或打開分享，都不算寄出。產生錯的可以按刪除，送件中心和貨款登記會一起拿掉；已經開發票或已經入帳的不能刪。</p>
   </div>
   <button class="btn" id="refresh" type="button">重新整理</button>
  </div>
@@ -204,7 +204,9 @@ import {
     statementDeleteBlockReason,
     statementDeleteConfirmText,
     statementInvoiceReviewPending,
-} from './statement-case.js?v=20261128-dispatch-search';
+} from './statement-case.js?v=20261129-bos22';
+import { deliveryChoiceFromClients, statementNotifyEmails } from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
+import { resolveSendMethod, statementMailContent } from './firebase-signature/functions/lib/statement-delivery.js?v=20261129-bos22';
 import { createFirestoreRepository, createLocalRepository } from './statement-store.js?v=20261129-funo-kisen';
 import { handoffStatementFile, isPhoneShareDevice } from './statement-file-delivery.js?v=20261031-share-fix';
 import { storedInvoice } from './firebase-signature/functions/lib/einvoice-failure.js?v=20261126-invoice-date';
@@ -229,6 +231,31 @@ let pendingMonth = null;
 let readGeneration = 0;
 let hasLoaded = false;
 let syncStarted = false;
+const FINANCE_MASTER_URL = 'https://script.google.com/macros/s/AKfycbxkUiqCGa85QiI8P91p4DEnd6exOuQ4VnBt4r-hrrQHImE-3Bg0KO3yVR3_EbG5yHovtA/exec';
+let clientRows = null;
+let clientRowsNote = '';
+async function loadClientRows() {
+    try {
+        const response = await fetch(`${FINANCE_MASTER_URL}?action=getFinanceMasterData`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('客戶資料表沒有讀到');
+        const body = await response.json();
+        clientRows = Array.isArray(body?.clients) ? body.clients : [];
+        clientRowsNote = '';
+    } catch (error) {
+        if (!clientRows) clientRows = [];
+        clientRowsNote = '客戶資料表沒有讀到。傳送方式先看有沒有 LINE 收件名稱；沒有就改走 Email。';
+    }
+    return clientRows;
+}
+function caseSendMethod(item) {
+    const choice = deliveryChoiceFromClients(clientRows || [], item?.customerKey);
+    return resolveSendMethod(choice, Boolean(String(item?.lineRecipient || '').trim()));
+}
+function sendMethodLabel(method) {
+    if (method === 'email') return 'Email';
+    if (method === 'line') return 'LINE';
+    return '無法辨識';
+}
 function defaultBillingMonth(now = new Date()) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
         timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -348,7 +375,10 @@ function render() {
         amount.textContent = version ? formatCardAmount(payableAmount(version.snapshot)) : '';
         const meta = document.createElement('div');
         meta.className = 'meta';
+        const method = caseSendMethod(item);
+        const methodText = sendMethodLabel(method);
         meta.append(
+            metaRow('傳送方式', methodText),
             metaRow('LINE 收件名稱', item.lineRecipient || '尚未填寫'),
             metaRow('帳單版本', version ? `V${version.version}` : ''),
             metaRow('寄送格式', version?.sentFormat === 'pdf' ? 'PDF' : version?.sentFormat === 'xlsx' ? 'Excel' : '送出時選擇'),
@@ -373,7 +403,11 @@ function render() {
         const send = document.createElement('button');
         send.className = 'btn primary send-btn';
         send.type = 'button';
-        send.textContent = item.state === 'sent' ? '再次取得檔案' : '確認送出';
+        send.textContent = method === 'invalid'
+            ? '傳送方式無法辨識'
+            : item.state === 'sent'
+                ? (method === 'email' ? '再次寄信 · Email' : '再次取得檔案 · LINE')
+                : `傳送 · ${methodText}`;
         send.disabled = !version;
         send.onclick = () => showSend(item);
         const remove = document.createElement('button');
@@ -390,7 +424,9 @@ function render() {
         if (item.cloudPending) notes.push('這份還在補送雲端，其他電腦暫時看不到。請按重新整理。');
         if (older.length) notes.push(`上一版 V${older[older.length - 1].version} 已於 ${taipeiStamp(older[older.length - 1].sentAt)} 登記寄出。`);
         if (invoiceReviewPending(item)) notes.push('原發票為舊版，仍待處理；新版帳單可取得檔案並登記寄出，寄送紀錄不會解除發票提醒。');
-        if (item.state === 'sent') notes.push(`已於 ${taipeiStamp(version?.sentAt)} 登記寄出。再次取得檔案不會改掉這個紀錄。`);
+        if (item.state === 'sent') notes.push(`已於 ${taipeiStamp(version?.sentAt)} 登記寄出。`);
+        else if (method === 'email') notes.push('核對的是這一份帳單。按傳送後會先列出信箱，確認才寄出。系統不會自動寄信。');
+        else if (method === 'invalid') notes.push('客戶資料表的傳送方式無法辨識，請改成 LINE 或 email。');
         else notes.push('核對的是這一份帳單。Excel 或 PDF 在送出時選擇，傳完 LINE 再登記。');
         note.textContent = notes.join('');
         card.append(top, amount, meta, actions, note);
@@ -423,16 +459,33 @@ function showSend(item) {
     selected = item;
     chosenFormat = 'xlsx';
     const version = latestVersion(item);
-    $('dialogTitle').textContent = `確認送出 · ${dispatchHotelName(item)}`;
+    const method = caseSendMethod(item);
     $('cancel').textContent = '返回';
+    $('next').hidden = false;
+    $('next').disabled = false;
+    if (method === 'email') {
+        showEmailConfirm(item, version);
+        return;
+    }
+    if (method === 'invalid') {
+        $('dialogTitle').textContent = `傳送方式無法辨識 · ${dispatchHotelName(item)}`;
+        $('dialogBody').replaceChildren();
+        const intro = document.createElement('p');
+        intro.textContent = '客戶資料表的「傳送方式」無法辨識。請改成 LINE 或 email。這次沒有寄出。';
+        $('dialogBody').append(intro);
+        $('next').hidden = true;
+        $('overlay').classList.add('show');
+        return;
+    }
+    $('dialogTitle').textContent = `用 LINE 送出 · ${dispatchHotelName(item)}`;
     $('dialogBody').replaceChildren();
     const intro = document.createElement('p');
     intro.className = 'subtle';
     intro.textContent = item.state === 'needs_review'
-        ? '先取得新版帳單並用 LINE 傳出，再按「我已用 LINE 寄出，登記」。寄送會分開記錄，原發票仍維持待處理。'
+        ? '傳送方式：LINE。先取得新版帳單並用 LINE 傳出，再按「我已用 LINE 寄出，登記」。寄送會分開記錄，原發票仍維持待處理。'
         : item.state === 'sent'
-        ? '這一版已經登記寄出。可以再次取得同一份檔案。下載不等於再寄一次，狀態不會被清掉。'
-        : '請確認 LINE 收件人與檔案格式。下一步只準備檔案，不會自動傳 LINE，也不會把這份改成已寄出。';
+        ? '傳送方式：LINE。這一版已經登記寄出。可以再次取得同一份檔案。下載不等於再寄一次。'
+        : '傳送方式：LINE。請確認 LINE 收件人與檔案格式。下一步只準備檔案，不會自動傳 LINE，也不會把這份改成已寄出。';
     const label = document.createElement('p');
     label.innerHTML = '<strong>LINE 收件名稱</strong>';
     const input = document.createElement('input');
@@ -448,12 +501,76 @@ function showSend(item) {
     select.innerHTML = '<option value="xlsx">Excel（.xlsx）</option><option value="pdf">PDF（用列印存檔）</option>';
     const hint = document.createElement('p');
     hint.className = 'subtle';
-    hint.textContent = version ? `現在準備的是 V${version.version}。核對畫面與檔案都來自同一份結帳內容。` : '';
+    const fileBase = version ? statementFileBase(version.snapshot) : '';
+    hint.textContent = version ? `現在準備的是 V${version.version}，檔名 ${fileBase}。核對畫面與檔案都來自同一份結帳內容。` : '';
     $('dialogBody').append(intro, label, input, formatLabel, select, hint);
-    $('next').hidden = false;
     $('next').textContent = item.state === 'sent' ? '取得檔案' : '下一步：準備檔案';
     $('next').onclick = () => prepareAndContinue();
     $('overlay').classList.add('show');
+}
+function showEmailConfirm(item, version) {
+    const recipients = statementNotifyEmails(clientRows || [], item.customerKey);
+    const mail = version ? statementMailContent(version.snapshot) : null;
+    $('dialogTitle').textContent = `用 Email 寄出 · ${dispatchHotelName(item)}`;
+    $('dialogBody').replaceChildren();
+    const intro = document.createElement('p');
+    intro.className = 'subtle';
+    intro.textContent = '傳送方式：Email。下面的信箱確認後才寄出，不會自動寄。';
+    const list = document.createElement('p');
+    list.dataset.testid = 'email-recipients';
+    list.textContent = recipients.length
+        ? `收件信箱：${recipients.join('、')}`
+        : '客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。';
+    const subject = document.createElement('p');
+    subject.textContent = mail ? `主旨：${mail.subject}` : '';
+    const file = document.createElement('p');
+    file.textContent = mail ? `附件：${mail.filename}` : '';
+    $('dialogBody').append(intro, list, subject, file);
+    $('next').hidden = !recipients.length || !version;
+    $('next').textContent = item.state === 'sent' ? '再次寄出' : '寄出';
+    $('next').onclick = () => sendStatementByEmail(item.latestVersion);
+    $('overlay').classList.add('show');
+}
+async function sendStatementByEmail(expectedVersion) {
+    if (!selected || busy) return;
+    const recipients = statementNotifyEmails(clientRows || [], selected.customerKey);
+    if (!recipients.length) {
+        alert('客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。');
+        return;
+    }
+    if (localOnly) {
+        alert('本機檢查模式不能寄信。');
+        return;
+    }
+    busy = true;
+    $('next').disabled = true;
+    try {
+        const authMod = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js');
+        const fnMod = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js');
+        const auth = authMod.getAuth(firebaseApp);
+        if (!auth.currentUser) {
+            const provider = new authMod.GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            await authMod.signInWithPopup(auth, provider);
+        }
+        const call = fnMod.httpsCallable(fnMod.getFunctions(firebaseApp, 'asia-east1'), 'sendStatementEmail');
+        await call({ caseId: selected.id, version: expectedVersion });
+        await repo.register(selected.id, expectedVersion, 'pdf', new Date().toISOString());
+        window.dispatchEvent(new Event('baiqi-sent-registered'));
+        window.parent.postMessage({ type: 'baiqi-ledger-updated' }, location.origin);
+        $('overlay').classList.remove('show');
+        await reload();
+    } catch (error) {
+        const message = String(error?.message || error || '寄信沒有完成。').replace(/^FirebaseError:\s*/i, '');
+        alert(error?.queued ? '信已寄出，這台電腦已先記住寄出登記，雲端稍後會再補上。' : message);
+        if (error?.queued) {
+            $('overlay').classList.remove('show');
+            await reload();
+        }
+    } finally {
+        busy = false;
+        $('next').disabled = false;
+    }
 }
 async function prepareAndContinue() {
     if (!selected || busy) return;
@@ -512,10 +629,16 @@ function beginPrepareFile(item, format) {
     const mobile = isPhoneShareDevice(navigator);
     if (format === 'pdf') {
         showPreview(item);
+        const title = `${statementFileBase(version.snapshot)}.pdf`;
         return handoffStatementFile({
             format: 'pdf',
             mobile,
-            print: () => window.print(),
+            print: () => {
+                const previous = document.title;
+                document.title = title;
+                window.addEventListener('afterprint', () => { document.title = previous; }, { once: true });
+                window.print();
+            },
         });
     }
     if (!window.XLSX) throw new Error('Excel 元件還沒載入，請稍後再試。');
@@ -579,6 +702,7 @@ async function markSent(expectedVersion) {
 async function reload() {
     if (!repo) return;
     $('refresh').disabled = true;
+    await loadClientRows();
     const generation = ++readGeneration;
     try {
         const selectedMonth = $('filterMonth').value;
@@ -599,16 +723,17 @@ async function reload() {
         if (generation !== readGeneration) return;
         cases = (result.cases || []).map(item=>({...item,state:deriveState(item)}));
         hasLoaded = true;
-        if (localOnly) showBanner('這是只看這台電腦的檢查模式，不是正式送件清單。');
+        const withClientNote = text => clientRowsNote ? `${text} ${clientRowsNote}` : text;
+        if (localOnly) showBanner(withClientNote('這是只看這台電腦的檢查模式，不是正式送件清單。'));
         else if (result.fromCache) {
             const code = String(result.cloudError?.code || '').replace(/^firestore\//, '');
             const detail = code === 'permission-denied' ? '雲端拒絕讀取（權限不足）。' : code === 'unavailable' ? '無法連線到雲端。' : code ? `錯誤代碼：${code}。` : '無法確認失敗原因。';
             console.error('送件中心雲端讀取失敗', result.cloudError);
-            showBanner(`雲端暫時讀不到，現在顯示這台裝置暫存的清單。${detail} 請重新整理；若仍有問題，請提供此訊息。`);
+            showBanner(withClientNote(`雲端暫時讀不到，現在顯示這台裝置暫存的清單。${detail} 請重新整理；若仍有問題，請提供此訊息。`));
         }
-        else if (result.cacheError) showBanner('已成功讀取雲端帳單，但這台裝置的暫存空間不足或無法使用；離線時可能無法查看最新資料。');
-        else if (cases.some(item => item.cloudPending)) showBanner('有帳單還在補送雲端，其他電腦暫時看不到。請稍後按重新整理。');
-        else showBanner('');
+        else if (result.cacheError) showBanner(withClientNote('已成功讀取雲端帳單，但這台裝置的暫存空間不足或無法使用；離線時可能無法查看最新資料。'));
+        else if (cases.some(item => item.cloudPending)) showBanner(withClientNote('有帳單還在補送雲端，其他電腦暫時看不到。請稍後按重新整理。'));
+        else showBanner(clientRowsNote);
         render();
         if (repo.cloud && !result.fromCache && !syncStarted) {
             syncStarted = true;
