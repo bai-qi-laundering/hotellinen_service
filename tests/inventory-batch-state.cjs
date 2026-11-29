@@ -99,6 +99,17 @@ test('驛館 法餐 11/28 signing opens Tuesday 12/1 even when room opens Sunday
  assert.equal(next.departmentLockedDates,null);
 });
 
+test('花季制服可依實際送回日期登記，其餘部門維持各館簽收鎖定',()=>{
+ assert.equal(batch.usesReceiptLock('花季','制服'),false);
+ assert.equal(batch.usesReceiptLock('花季','制服部'),false);
+ assert.equal(batch.usesReceiptLock('花季','房務'),true);
+ assert.equal(batch.usesReceiptLock('花季','餐廳'),true);
+ assert.equal(batch.usesReceiptLock('花季Ａ館','房務'),true);
+ assert.equal(batch.usesReceiptLock('花季Ｃ館','房務'),true);
+ assert.equal(batch.usesReceiptLock('花季Ａ館','制服'),false);
+ assert.equal(batch.usesReceiptLock('花季Ｃ館','制服'),false);
+});
+
 test('H2O uniform bypasses the shared receipt date while the other departments remain locked',()=>{
  assert.equal(batch.usesReceiptLock('H2O','制服'),false);
  assert.equal(batch.usesReceiptLock('Ｈ２Ｏ','制服部'),false);

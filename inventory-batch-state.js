@@ -11,7 +11,7 @@
   if(name==='日航休閒'||name==='日航休閒中心')return '日航';
   return name;
  };
- const usesReceiptLock=(base,department)=>!(normalize(base)==='H2O' && /^制服(?:部)?$/.test(normalize(department)));
+ const usesReceiptLock=(base,department)=>!(/^制服(?:部)?$/.test(normalize(department)) && (normalize(base)==='H2O'||/^花季(?:[AC]館)?$/.test(normalize(base))));
  const scheduleDepartment=(base,preferred,schedules)=>{
   const configured=(Array.isArray(schedules)?schedules:[]).filter(row=>
    key(row.hotel)===key(base)&&usesReceiptLock(base,row.department));
