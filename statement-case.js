@@ -33,9 +33,9 @@ export function formatPeriod(startDate, endDate) {
 }
 
 export function statementFileBase(snapshot) {
-    const safe = String(snapshot?.customerKey || snapshot?.profile?.name || '客戶').replace(/[\\/:*?"<>|]/g, '_');
-    const end = String(snapshot?.endDate || '').replace(/-/g, '');
-    return `百麒國際股份有限公司對帳單_${safe}_${end}`;
+    const label = statementFileLabel(snapshot);
+    const period = statementPeriodParts(snapshot?.endDate);
+    return period ? `${label}_${period.stamp}` : label;
 }
 
 // 送件清單、卡片與檔名用物流簽收單的飯店名（customerKey）。發票抬頭留在對帳單正文。
@@ -104,6 +104,27 @@ export function filterDispatchCases(cases, { month = '', hotel = '', status = 'a
 
 function text(value) {
     return String(value ?? '').trim();
+}
+
+// 檔名用帳單上的飯店名。餐廳與客衣用顯示名（驛館餐廳、然一客衣），不把發票抬頭放進檔名。
+export function statementFileLabel(snapshot) {
+    const key = text(snapshot?.customerKey);
+    const mapped = key === '然一' || key === '然一-客衣' || key === '驛館' || key === '驛館-餐廳';
+    const raw = mapped ? statementDisplayName(snapshot) : (key || statementDisplayName(snapshot) || '客戶');
+    const cleaned = String(raw).replace(/[\u0000-\u001f\\/:*?"<>|]/g, '').replace(/[. ]+$/g, '').trim();
+    return cleaned || '客戶';
+}
+
+// 結帳區間的結束月份。民國年不加「年」，月份兩位不加「月」：2026-11 → 11511，2027-03 → 11603。
+export function statementPeriodParts(endDate) {
+    const match = String(endDate ?? '').trim().replace(/\//g, '-').match(/^(\d{4})-(\d{1,2})/);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (!year || month < 1 || month > 12) return null;
+    const roc = year - 1911;
+    if (roc <= 0) return null;
+    return { roc, month, stamp: `${roc}${String(month).padStart(2, '0')}` };
 }
 
 export function canonicalStatement(input) {

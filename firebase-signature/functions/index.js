@@ -8,8 +8,11 @@ import { taipeiDate } from './lib/auto-close.js';
 import { BILLING_CRON, BILLING_TIME_ZONE } from './lib/billing-schedule.js';
 import { handleBillingSchedule } from './lib/billing-run.js';
 import { PROD_HOST } from './lib/einvoice-client.js';
-import { clientNotifyEmail } from './lib/einvoice-amount.js';
+import { clientNotifyEmail, deliveryChoiceFromClients, statementNotifyEmails } from './lib/einvoice-amount.js';
 import { issueStatement, testConnection, voidStatement } from './lib/einvoice-issue.js';
+import { deliverStatementEmail, resolveSendMethod } from './lib/statement-delivery.js';
+import { statementPdfBuffer } from './lib/statement-pdf.js';
+import nodemailer from 'nodemailer';
 
 if (BILLING_CRON !== '30 9 1,25,28,29,30,31 * *' || BILLING_TIME_ZONE !== 'Asia/Taipei') {
     throw new Error('結帳排程常數與部署字串不一致');
@@ -28,6 +31,10 @@ const uecCompanyId = defineSecret('UEC_COMPANY_ID');
 const uecEnv = defineSecret('UEC_ENV');
 const einvoiceStaffEmails = defineSecret('EINVOICE_STAFF_EMAILS');
 const einvoiceSecrets = [uecUserId, uecAuth, uecApiKey, uecCompanyId, uecEnv, einvoiceStaffEmails];
+const smtpUser = defineSecret('STATEMENT_SMTP_USER');
+const smtpPass = defineSecret('STATEMENT_SMTP_PASS');
+const smtpHost = defineString('STATEMENT_SMTP_HOST', { default: 'smtp.gmail.com' });
+const smtpPort = defineString('STATEMENT_SMTP_PORT', { default: '465' });
 
 // 簽收當下不產單。Cloud Scheduler 只在結帳日 09:30（台北）啟動；
 // 不是結帳日、或開關沒開時，函式直接結束，不讀 Firestore。
@@ -54,9 +61,11 @@ export const autoStatementOnBillingDay = onSchedule({
     }
 });
 
-function staffEmail(request) {
+function staffEmail(request, purpose = 'invoice') {
     if (!request.auth) {
-        throw new HttpsError('unauthenticated', '請先用員工 Google 帳號登入後再操作電子發票。');
+        throw new HttpsError('unauthenticated', purpose === 'mail'
+            ? '請先用員工 Google 帳號登入後再寄出對帳單。'
+            : '請先用員工 Google 帳號登入後再操作電子發票。');
     }
     const email = String(request.auth.token?.email || '').trim().toLowerCase();
     const allow = String(einvoiceStaffEmails.value() || '')
@@ -64,10 +73,14 @@ function staffEmail(request) {
         .map(item => item.trim().toLowerCase())
         .filter(Boolean);
     if (!allow.length) {
-        throw new HttpsError('failed-precondition', '尚未設定可開票的員工信箱。');
+        throw new HttpsError('failed-precondition', purpose === 'mail'
+            ? '尚未設定可寄信的員工信箱。'
+            : '尚未設定可開票的員工信箱。');
     }
     if (!email || !allow.includes(email)) {
-        throw new HttpsError('permission-denied', '這個帳號不能開立或作廢發票。');
+        throw new HttpsError('permission-denied', purpose === 'mail'
+            ? '這個帳號不能寄出對帳單。'
+            : '這個帳號不能開立或作廢發票。');
     }
     return email;
 }
@@ -214,6 +227,58 @@ export const voidStatementInvoice = onCall(einvoiceOptions, async request => {
             reason: request.data?.reason,
             actor,
         });
+    } catch (error) {
+        throw callableError(error);
+    }
+});
+
+// 只有送件中心按「寄出」才會進來。結帳與產生對帳單都不寄信。
+export const sendStatementEmail = onCall({
+    region,
+    secrets: [smtpUser, smtpPass, einvoiceStaffEmails],
+    invoker: 'public',
+    timeoutSeconds: 60,
+    memory: '512MiB',
+}, async request => {
+    try {
+        const actor = staffEmail(request, 'mail');
+        const caseId = String(request.data?.caseId || '').trim();
+        const version = Number(request.data?.version);
+        if (!caseId || !Number.isInteger(version)) throw new HttpsError('invalid-argument', '缺少帳單或版本。');
+        const snap = await db.collection('statement_cases').doc(caseId).get();
+        if (!snap.exists) throw new HttpsError('not-found', '找不到這張帳單。');
+        const data = snap.data() || {};
+        if (Number(data.latestVersion) !== version) throw new HttpsError('failed-precondition', '這不是最新版，請重新整理後再寄。');
+        const versionRow = (Array.isArray(data.versions) ? data.versions : []).find(row => Number(row?.version) === version);
+        if (!versionRow?.snapshot) throw new HttpsError('not-found', '找不到這一版帳單。');
+        const customerKey = data.customerKey || versionRow.snapshot.customerKey || '';
+        const clients = await financeClientRows();
+        const choice = deliveryChoiceFromClients(clients, customerKey);
+        const method = resolveSendMethod(choice, Boolean(String(data.lineRecipient || '').trim()));
+        if (method === 'invalid') throw new HttpsError('failed-precondition', '客戶資料表的傳送方式無法辨識。請改成 LINE 或 email。這封沒有寄出。');
+        if (method !== 'email') throw new HttpsError('failed-precondition', '這家的傳送方式是 LINE，沒有寄信。');
+        const recipients = statementNotifyEmails(clients, customerKey);
+        if (!recipients.length) throw new HttpsError('failed-precondition', '客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。');
+        const user = String(smtpUser.value() || '').trim();
+        const pass = String(smtpPass.value() || '').trim();
+        if (!user || !pass) throw new HttpsError('failed-precondition', '尚未設定寄信帳號。請設定 STATEMENT_SMTP_USER 與 STATEMENT_SMTP_PASS。');
+        const port = Number(smtpPort.value() || 465);
+        const transport = nodemailer.createTransport({
+            host: String(smtpHost.value() || 'smtp.gmail.com').trim(),
+            port,
+            secure: port === 465,
+            auth: { user, pass },
+        });
+        const pdfBytes = await statementPdfBuffer(versionRow.snapshot);
+        const sent = await deliverStatementEmail({
+            transport,
+            from: user,
+            snapshot: versionRow.snapshot,
+            recipients,
+            pdfBytes,
+        });
+        logger.info('statement_email_sent', { caseId, version, count: sent.recipients.length, actor });
+        return { ok: true, filename: sent.filename, subject: sent.subject, recipients: sent.recipients };
     } catch (error) {
         throw callableError(error);
     }

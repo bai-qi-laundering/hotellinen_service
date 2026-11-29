@@ -1,6 +1,7 @@
-// 開票公司沿用貨款登記的對照表。客戶資料表目前沒有「開票公司」欄；
-// 以後若加了這一欄，只有對照表裡沒有的客戶才讀它，空白仍是百麒國際電子發票。
+// 開票公司以客戶資料表「開票公司」為準。空白才回到內建對照表，對照表也沒有才是百麒國際電子發票。
+// 認不得的文字不猜，前後端都擋下。百麒、百富、日聖是手開，不能向汎宇開立。
 import './flower-branch.js';
+import { clientProfileAliases } from './logistics-items.js';
 
 const ISSUERS = [
     { name: '洲際', issuer: '百麒國際', taxId: '91097496' },
@@ -138,21 +139,43 @@ export function parseIssuerLabel(value) {
     return '';
 }
 
-function sheetIssuer(rows, names) {
-    if (!Array.isArray(rows) || !rows.length || !Array.isArray(rows[0])) return '';
+function addName(names, value) {
+    const text = String(value || '').trim();
+    if (!text || names.some(existing => compact(existing) === compact(text))) return;
+    names.push(text);
+}
+
+// 餐廳、部門列在前，母飯店在後。對不到列名時再試對照表的正式名稱。
+function sheetNameOrder(customerKey) {
+    const names = [];
+    for (const name of clientProfileAliases(customerKey)) addName(names, name);
+    addName(names, customerKey);
+    for (const name of foldedNames(customerKey)) addName(names, name);
+    const alias = lookupAlias(customerKey);
+    if (alias) addName(names, alias.name);
+    const config = lookupConfig(customerKey);
+    if (config) addName(names, config.name);
+    return names;
+}
+
+function readSheetIssuer(rows, customerKey) {
+    if (!Array.isArray(rows) || !rows.length || !Array.isArray(rows[0])) return { kind: 'blank' };
     const titles = rows[0].map(cell => compact(cell));
     const issuerIdx = titles.findIndex(title => title === '開票公司' || title === '發票公司');
-    if (issuerIdx < 0) return '';
+    if (issuerIdx < 0) return { kind: 'blank' };
     const nameIdx = titles.findIndex(title => title === '飯店名稱');
     const nameCol = nameIdx >= 0 ? nameIdx : 0;
-    const wanted = new Set(names.map(compact).filter(Boolean));
-    for (let index = 1; index < rows.length; index++) {
-        const row = rows[index];
-        if (!Array.isArray(row) || !wanted.has(compact(row[nameCol]))) continue;
-        const issuer = parseIssuerLabel(row[issuerIdx]);
-        if (issuer) return issuer;
+    for (const name of sheetNameOrder(customerKey)) {
+        const wanted = compact(name);
+        const row = rows.slice(1).find(item => Array.isArray(item) && compact(item[nameCol]) === wanted);
+        if (!row) continue;
+        const raw = String(row[issuerIdx] ?? '').replace(/\u3000/g, ' ').trim();
+        if (!raw) continue;
+        const issuer = parseIssuerLabel(raw);
+        if (!issuer) return { kind: 'unknown', raw };
+        return { kind: 'value', issuer };
     }
-    return '';
+    return { kind: 'blank' };
 }
 
 function taxIssuer(taxId) {
@@ -176,13 +199,23 @@ function describe(issuer, canonicalName, source) {
 }
 
 export function resolveInvoiceIssuer(customerKey, { taxId = '', title = '', rows = null } = {}) {
+    const sheet = readSheetIssuer(rows, customerKey);
+    if (sheet.kind === 'unknown') {
+        return {
+            issuer: '',
+            method: 'blocked',
+            label: '無法開立',
+            companyLabel: '',
+            canonicalName: '',
+            source: 'sheet-unknown',
+            error: `客戶資料表的開票公司「${sheet.raw}」無法辨識。請改成百麒國際、百麒、百富或日聖。這張沒有開立。`,
+        };
+    }
+    if (sheet.kind === 'value') return describe(sheet.issuer, '', 'sheet');
     const primary = matchNames(foldedNames(customerKey));
     if (primary) return describe(primary.row.issuer, primary.row.name, primary.source);
     const fromTitle = matchNames(foldedNames(title));
     if (fromTitle) return describe(fromTitle.row.issuer, fromTitle.row.name, fromTitle.source);
-    const names = [...foldedNames(customerKey), ...foldedNames(title)];
-    const fromSheet = sheetIssuer(rows, names);
-    if (fromSheet) return describe(fromSheet, '', 'sheet');
     const fromTax = taxIssuer(taxId);
     if (fromTax) return describe(fromTax.issuer, fromTax.name, 'tax');
     return describe('百麒國際', '', 'default');
@@ -190,6 +223,7 @@ export function resolveInvoiceIssuer(customerKey, { taxId = '', title = '', rows
 
 export function manualInvoiceRefusal(customerKey, options) {
     const issuer = resolveInvoiceIssuer(customerKey, options);
+    if (issuer.error) return issuer.error;
     if (issuer.method !== 'manual') return '';
     return `這家由${issuer.companyLabel}開立，不能向汎宇開立。請在貨款登記照三聯式填寫紙本，再登記手寫的發票號碼。`;
 }

@@ -142,17 +142,77 @@ export function clientNotifyEmail(rows, customerKey) {
     const want = String(customerKey || '').trim();
     if (!want || !Array.isArray(rows)) return '';
     const layout = clientSheetLayout(rows);
-    const restaurantBill = compactClientLabel(want) !== '驛館' && clientProfileAliases(want).some(name => compactClientLabel(name) === '驛館');
-    const names = clientLookupNames(want);
-    const ordered = restaurantBill
-        ? [...names.filter(name => compactClientLabel(name) !== '驛館'), ...names.filter(name => compactClientLabel(name) === '驛館')]
-        : names;
+    const ordered = orderedClientNames(want);
     for (const name of ordered) {
         const row = clientSheetRow(rows, layout, name);
         const email = row ? String(row[layout.emailCol] ?? '').trim() : '';
         if (email) return email;
     }
     return '';
+}
+
+function orderedClientNames(customerKey) {
+    const want = String(customerKey || '').trim();
+    const restaurantBill = compactClientLabel(want) !== '驛館' && clientProfileAliases(want).some(name => compactClientLabel(name) === '驛館');
+    const names = clientLookupNames(want);
+    return restaurantBill
+        ? [...names.filter(name => compactClientLabel(name) !== '驛館'), ...names.filter(name => compactClientLabel(name) === '驛館')]
+        : names;
+}
+
+export function splitEmailList(value) {
+    const seen = new Set();
+    const list = [];
+    for (const part of String(value ?? '').split(/[;；]/)) {
+        const email = part.trim();
+        const key = email.toLowerCase();
+        if (!email || seen.has(key)) continue;
+        seen.add(key);
+        list.push(email);
+    }
+    return list;
+}
+
+// LINE、email、Email、EMAIL、信箱、郵件。空白是未指定。其他文字不猜。
+export function normalizeDeliveryChoice(value) {
+    const text = String(value ?? '').normalize('NFKC').replace(/[\s\u3000]/g, '').toLowerCase();
+    if (!text) return '';
+    if (text === 'line') return 'line';
+    if (text === 'email' || text === 'e-mail' || text === '信箱' || text === '郵件') return 'email';
+    return 'invalid';
+}
+
+// 客戶資料表「傳送方式」。用標題找欄。餐廳列存在就用那一格，空白也算（不再改讀母飯店）。
+export function deliveryChoiceFromClients(rows, customerKey) {
+    if (!Array.isArray(rows) || !rows.length || !Array.isArray(rows[0])) return '';
+    const column = sheetColumn(rows[0], '傳送方式');
+    if (column < 0) return '';
+    const layout = clientSheetLayout(rows);
+    for (const name of orderedClientNames(customerKey)) {
+        const row = clientSheetRow(rows, layout, name);
+        if (!row) continue;
+        return normalizeDeliveryChoice(row[column]);
+    }
+    return '';
+}
+
+// 對帳單寄到「對帳單信箱」；那一格空白才用同一列的「電子信箱」。餐廳列優先，沒有才用母飯店。
+// 發票通知仍只走 clientNotifyEmail，不讀這一欄。
+export function statementNotifyEmails(rows, customerKey) {
+    if (!Array.isArray(rows) || !rows.length || !Array.isArray(rows[0])) return [];
+    const layout = clientSheetLayout(rows);
+    const statementCol = sheetColumn(rows[0], '對帳單信箱');
+    for (const name of orderedClientNames(customerKey)) {
+        const row = clientSheetRow(rows, layout, name);
+        if (!row) continue;
+        if (statementCol >= 0) {
+            const statementEmails = splitEmailList(row[statementCol]);
+            if (statementEmails.length) return statementEmails;
+        }
+        const invoiceEmails = splitEmailList(row[layout.emailCol]);
+        if (invoiceEmails.length) return invoiceEmails;
+    }
+    return [];
 }
 
 export function quoteInvoice(snapshot) {

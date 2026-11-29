@@ -1,9 +1,9 @@
 import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manual-invoice';
-import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261128-manual-invoice';
+import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-bos22';
 import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261102-void';
-import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261128-dispatch-search';
+import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
-import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261128-yiguan-email';
+import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
 import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
 import {ledgerInvoiceLines} from './firebase-signature/functions/lib/einvoice-failure.js?v=20261128-invoice-date';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js';
@@ -24,6 +24,7 @@ let clientSheetRows=null;
 function customerConfig(c){
  const name=normalizeName(c.customerKey),l=ledger(c);
  const resolved=resolveInvoiceIssuer(c.customerKey,{taxId:l?.snapshot?.profile?.taxId,title:l?.snapshot?.profile?.name,rows:clientSheetRows});
+ if(resolved.error)return {issuer:'未設定開票公司',method:c.collectionRecord?.paymentMethod||'',order:9999,title:'',taxId:'',invoiceMethod:'blocked',companyLabel:'開票公司無法辨識',canonicalName:'',error:resolved.error};
  const exact=PAYMENT_CONFIG.find(row=>normalizeName(row.name)===name)||(resolved.canonicalName?PAYMENT_CONFIG.find(row=>normalizeName(row.name)===normalizeName(resolved.canonicalName)):null);
  const tax=String(l?.snapshot?.profile?.taxId||'').replace(/\D/g,'');
  const matches=!exact&&tax?PAYMENT_CONFIG.filter(row=>row.taxId===tax):[];
@@ -33,6 +34,7 @@ function customerConfig(c){
 }
 function invoiceDetails(c){
  const config=customerConfig(c);
+ if(config.error)throw Error(config.error);
  if(!['百麒國際','百麒','百富','日聖'].includes(config.issuer))throw Error('尚未設定開票公司，請先確認公司後再登記發票。');
  return {issuer:config.issuer,method:config.invoiceMethod,label:config.invoiceMethod==='electronic'?'電子發票':'手開發票',companyLabel:config.companyLabel};
 }
@@ -98,7 +100,7 @@ function render(){
  const heading=previousIssuer!==r.config.issuer?'<tr class="ledger-company"><th colspan="13">'+esc(company)+'</th></tr>':'';
  previousIssuer=r.config.issuer;
  const history=(r.c.invoiceHistory||[]).length?'<details><summary>作廢紀錄</summary>'+r.c.invoiceHistory.map(h=>'<p>'+esc(h.number)+' · '+esc(h.voidDate||h.at?.slice(0,10)||'')+'<br>'+esc(h.reason)+'</p>').join('')+'</details>':'';
- const issueTitle=r.config.invoiceMethod==='manual'?'手開發票：打開三聯式照抄，再登記手寫發票號碼。不會向汎宇開立。':'確認後向汎宇開立 B2B 電子發票';
+ const issueTitle=r.config.error?r.config.error:r.config.invoiceMethod==='manual'?'手開發票：打開三聯式照抄，再登記手寫發票號碼。不會向汎宇開立。':'確認後向汎宇開立 B2B 電子發票';
  const invoiceCell=invoiceCellHtml(r,l,history,issueTitle);
  return heading+'<tr data-case="'+esc(r.c.id)+'" class="'+(l.pending?'ledger-pending':'')+'"><td class="ledger-settlement">'+esc(settlementLabel(r.c))+'</td><td class="ledger-customer"><strong>'+esc(r.name)+'</strong><small>'+esc(title)+'</small></td><td>'+invoiceCell+'</td><td class="ledger-payment">'+esc(r.config.method==='transfer'?'匯款':r.config.method==='cheque'?'支票':'未設定')+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.afterRebate)+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.tax)+'</td><td class="ledger-money"><strong>'+amountText(l.amount)+'</strong></td><td>'+field('receivedDate','date')+'</td><td>'+field('receivedAmount','number')+'</td><td>'+field('dueDate','date')+'</td><td>'+field('chequeNumber')+'</td><td>'+field('bank')+'</td><td>'+field('branch')+'<button data-collection="'+esc(r.c.id)+'" '+disabled+'>儲存</button><button data-delete="'+esc(r.c.id)+'" type="button">刪除</button><small class="ledger-row-status" role="status"></small></td></tr>';
  }).join('')+'</tbody>'+footer+'</table></div>':'<p>此條件沒有紀錄。</p>';

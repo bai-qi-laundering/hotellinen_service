@@ -53,22 +53,52 @@ test('手開客戶與別名走手開，其他客戶是百麒國際電子', () =>
     assert.equal(resolveInvoiceIssuer('沒有列在表上的新客戶').method, 'electronic');
 });
 
-test('客戶資料表的開票公司只補對照表沒有的客戶，空白仍是電子發票', () => {
+test('客戶資料表的開票公司優先，空白才回到對照表', () => {
     const rows = [
         ['飯店名稱', '開票公司', '發票品項'],
         ['新餐廳', '日聖手開', '洗衣費'],
         ['空白客戶', '', '洗衣費'],
         ['承億', '百麒國際', '洗滌費'],
+        ['花季', '  百　麒  ', '洗滌費'],
+        ['巨蛋', '', '洗滌費'],
+        ['驛館 法餐', '百麒', '餐飲'],
+        ['驛館', '百麒國際', '客房'],
+        ['怪客戶', '其他公司', '洗滌費'],
     ];
     assert.equal(resolveInvoiceIssuer('新餐廳', { rows }).issuer, '日聖');
     assert.equal(resolveInvoiceIssuer('新餐廳', { rows }).source, 'sheet');
     assert.equal(resolveInvoiceIssuer('空白客戶', { rows }).issuer, '百麒國際');
     assert.equal(resolveInvoiceIssuer('空白客戶', { rows }).source, 'default');
-    const kept = resolveInvoiceIssuer('承億', { rows });
-    assert.equal(kept.issuer, '百麒');
-    assert.equal(kept.method, 'manual');
-    assert.equal(kept.source, 'config');
+    const overridden = resolveInvoiceIssuer('承億', { rows });
+    assert.equal(overridden.issuer, '百麒國際');
+    assert.equal(overridden.method, 'electronic');
+    assert.equal(overridden.source, 'sheet');
+    assert.equal(manualInvoiceRefusal('承億', { rows }), '');
+    const spaced = resolveInvoiceIssuer('花季', { rows });
+    assert.equal(spaced.issuer, '百麒');
+    assert.equal(spaced.method, 'manual');
+    assert.match(manualInvoiceRefusal('花季', { rows }), /不能向汎宇開立/);
+    const blankKnown = resolveInvoiceIssuer('巨蛋', { rows });
+    assert.equal(blankKnown.issuer, '百富');
+    assert.equal(blankKnown.source, 'config');
+    const restaurant = resolveInvoiceIssuer('驛館-餐廳', { rows });
+    assert.equal(restaurant.issuer, '百麒');
+    assert.equal(restaurant.method, 'manual');
+    const parentOnly = resolveInvoiceIssuer('驛館-餐廳', {
+        rows: [
+            ['飯店名稱', '開票公司'],
+            ['驛館 法餐', ''],
+            ['驛館', '日聖'],
+        ],
+    });
+    assert.equal(parentOnly.issuer, '日聖');
+    assert.equal(parentOnly.source, 'sheet');
+    const unknown = resolveInvoiceIssuer('怪客戶', { rows });
+    assert.equal(unknown.method, 'blocked');
+    assert.match(unknown.error, /無法辨識/);
+    assert.match(manualInvoiceRefusal('怪客戶', { rows }), /無法辨識/);
     assert.equal(resolveInvoiceIssuer('另一家', { rows: [['飯店名稱', '開票公司'], ['另一家', '百麒（手開）']] }).issuer, '百麒');
+    assert.equal(resolveInvoiceIssuer('承億', { rows: [['飯店名稱', '發票品項'], ['承億', '洗滌費']] }).issuer, '百麒');
     assert.equal(resolveInvoiceIssuer('統編客戶', { taxId: '53902289' }).canonicalName, '巨蛋');
 });
 
