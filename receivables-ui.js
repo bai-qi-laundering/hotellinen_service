@@ -3,8 +3,8 @@ import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-i
 import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261102-void';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261128-dispatch-search';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261128-dispatch-search';
-import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261128-invoice-item-date';
-import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261126-invoice-item';
+import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261128-yiguan-email';
+import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261128-yiguan-email';
 import {ledgerInvoiceLines} from './firebase-signature/functions/lib/einvoice-failure.js?v=20261128-invoice-date';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js';
