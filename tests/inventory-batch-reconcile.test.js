@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reconcileRemovedSignature } from '../inventory-batch-reconcile.js';
 
-function fixture({sameDaySigned=false, lockedDate='', inventory=true}={}) {
-    const state={latestSignedReceiptDate:'2026-11-26',latestSignedReceiptId:'2026-11-26_好六_房務',lockedDate};
+function fixture({sameDaySigned=false, lockedDate='', departmentLockedDates=null, inventory=true}={}) {
+    const state={latestSignedReceiptDate:'2026-11-26',latestSignedReceiptId:'2026-11-26_好六_房務',lockedDate,departmentLockedDates};
     const rows=[
         {id:'2026-11-25_好六_房務',ref:{id:'2026-11-25_好六_房務'},data:()=>({date:'2026-11-25',hotelKeyword:'好六',driverSig:'signed'})},
         {id:'2026-11-26_好六_房務',ref:{id:'2026-11-26_好六_房務'},data:()=>({date:'2026-11-26',hotelKeyword:'好六',manualDeletedReceipt:true,driverSig:'old'})}
@@ -35,6 +35,12 @@ test('同批其他部門仍簽收時不退回',async()=>{
 });
 test('後續批次已有盤點日期時拒絕覆寫',async()=>{
     const f=fixture({lockedDate:'2026-11-27'});
+    await assert.rejects(reconcileRemovedSignature(args(f)),/下一批已有盤點/);
+    assert.equal(f.writes.length,0);
+});
+
+test('其他部門的新批次已有盤點時拒絕退回',async()=>{
+    const f=fixture({departmentLockedDates:{'法餐':'2026-11-27'}});
     await assert.rejects(reconcileRemovedSignature(args(f)),/下一批已有盤點/);
     assert.equal(f.writes.length,0);
 });

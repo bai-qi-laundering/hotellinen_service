@@ -38,7 +38,8 @@ export async function reconcileRemovedSignature({db, api, hotel, date, templateR
     return api.runTransaction(db, async tx => {
         const current = await tx.get(stateRef);
         if (!current.exists() || current.data().latestSignedReceiptDate !== date) return {changed:false};
-        if (current.data().lockedDate && current.data().lockedDate > date)
+        if ((current.data().lockedDate && current.data().lockedDate > date) ||
+            Object.values(current.data().departmentLockedDates || {}).some(locked => locked > date))
             throw new Error('下一批已有盤點紀錄，日期沒有自動退回，請先由後台核對');
         const prevNow = await tx.get(previous.ref);
         if (!prevNow.exists() || prevNow.data().manualDeletedReceipt ||
@@ -55,6 +56,8 @@ export async function reconcileRemovedSignature({db, api, hotel, date, templateR
             latestSignedReceiptDate:previous.data().date,
             latestSignedReceiptId:previous.id,
             lockedDate:hasInventory ? date : '',
+            lockedDepartment:'',
+            departmentLockedDates:null,
             updatedAt:Date.now()
         }, {merge:true});
         return {changed:true, lockedDate:hasInventory ? date : ''};
