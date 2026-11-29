@@ -1426,9 +1426,9 @@
                 window.stopInventoryBatchState=function(){
                     if(stopInventoryBatch)stopInventoryBatch();stopInventoryBatch=null;inventoryBatchState=null;
                 };
-                window.startInventoryBatchState=function(base){
+                window.startInventoryBatchState=async function(base){
                     window.stopInventoryBatchState();
-                    return new Promise((resolve,reject)=>{
+                    await new Promise((resolve,reject)=>{
                         let settled=false;
                         const ref=doc(db,'inventory_batch_states',InventoryBatchState.key(base));
                         stopInventoryBatch=onSnapshot(ref,{includeMetadataChanges:true},snapshot=>{
@@ -1454,6 +1454,27 @@
                             }
                         },error=>{if(!settled){settled=true;window.stopInventoryBatchState();reject(error);}else showMessage('批次日期同步失敗，請暫停輸入並重開飯店');});
                     });
+                    // Repair the H2O November 28 room receipt saved via the uniform driver's
+                    // cross-department signature path before letting inventory open this batch.
+                    if(InventoryBatchState.key(base)==='H2O'&&inventoryBatchState?.lockedDate==='2026-11-28'&&
+                        (!inventoryBatchState.latestSignedReceiptDate||inventoryBatchState.latestSignedReceiptDate<='2026-11-28')){
+                        const ref=doc(db,'inventory_batch_states','H2O');
+                        const plan=window.FlowerReceipts.variantReceiptIds('2026-11-28','H2O','房務');
+                        const repaired=await runTransaction(db,async tx=>{
+                            const stateSnapshot=await tx.get(ref);
+                            if(!stateSnapshot.exists())return null;
+                            const state=stateSnapshot.data();
+                            if(state.lockedDate!=='2026-11-28'||(state.latestSignedReceiptDate||'')>'2026-11-28')return null;
+                            const receipts=[];
+                            for(const id of plan.ids)receipts.push(await tx.get(doc(db,'logistics_records',id)));
+                            const signed=receipts.find(snapshot=>snapshot.exists()&&!snapshot.data().manualDeletedReceipt&&snapshot.data().driverSig);
+                            if(!signed)return null;
+                            const patch={latestSignedReceiptDate:'2026-11-28',latestSignedReceiptId:signed.id,lockedDate:'',updatedAt:Date.now()};
+                            tx.set(ref,patch,{merge:true});
+                            return {...state,...patch};
+                        });
+                        if(repaired)inventoryBatchState={...repaired,base};
+                    }
                 };
                 window.inventoryBatchGuard=async function(tx,date,hotel){
                     if(InventoryDateLock.hotel(hotel))return ()=>{}; // 喜達絲沿用第一筆鎖定，不查物流簽收。

@@ -1043,7 +1043,7 @@
                         const target = await resolveReceiptWrite(tx, signingDate, signingHotel, targetDept);
                         savedId = target.id;
                         const prior = target.prior || {};
-                        const needsBatch=main&&InventoryBatchState.key(written.batchHotel)!=='喜達絲'&&InventoryBatchState.usesReceiptLock(written.batchHotel,targetDept);
+                        const needsBatch=(main||!!driverUrl)&&InventoryBatchState.key(written.batchHotel)!=='喜達絲'&&InventoryBatchState.usesReceiptLock(written.batchHotel,targetDept);
                         const batchRef=needsBatch?doc(db,'inventory_batch_states',InventoryBatchState.key(written.batchHotel)):null;
                         const batchSnapshot=needsBatch?await tx.get(batchRef):null;
                         const update = {timestamp:getExactTimeString(),signatureSavedAt:Date.now()};
