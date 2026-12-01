@@ -35,7 +35,12 @@ test('office sheet list hides stored signatures; other views still show them', (
     assert.equal(renderSheets.includes('無簽名'), false);
     assert.match(renderSheets, /toggle-office-history/);
     assert.match(renderSheets, /groupOfficeHistory/);
-    assert.match(renderSheets, /依出貨日排列，最新的在最前面/);
+    assert.match(renderSheets, /data-office-history-card/);
+    assert.match(renderSheets, /data-office-history-hotel/);
+    assert.match(renderSheets, /一個出貨日一張卡片，最新的在最前面/);
+    const historyList = renderSheets.slice(renderSheets.indexOf('const historyList'), renderSheets.indexOf('const searching'));
+    assert.match(historyList, /renderHistoryCard/);
+    assert.equal(historyList.includes('renderSheet'), false);
 
     const wash = page.slice(page.indexOf('function renderWash()'), page.indexOf('function renderCards()'));
     const cards = page.slice(page.indexOf('function renderCards()'), page.indexOf('function hotelNames('));

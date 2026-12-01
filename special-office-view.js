@@ -1,6 +1,6 @@
 // 特處辦公室頁的歷史清單。洗滌、撐開、摺疊不使用這個模組。
-// 出貨日是 officeSheets 的 shipDate（YYYY-MM-DD）。空白出貨日放最後，其餘最新在前。
-// 同一出貨日沿用 officeSheets 的 index（飯店範本順序）。
+// 一個出貨日（shipDate，YYYY-MM-DD）組成一張卡片。空白出貨日放最後，其餘最新在前。
+// 同一張卡片裡的飯店沿用 officeSheets 的 index（飯店範本順序）。
 
 export function partitionOfficeSheets(entries) {
     const open = [];
