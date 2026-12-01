@@ -652,10 +652,9 @@
                 const opening = ++xidasiOpeningSequence;
                 showToast('正在確認此飯店的批次日期…');
                 try {
-                    await InventorySave.withTimeout(window.refreshDeliverySchedules(),15000,'收送日設定讀取逾時');
                     await InventorySave.withTimeout(window.startInventoryBatchState(baseName),15000,'批次日期讀取逾時');
                 }
-                catch (error) { window.stopInventoryBatchState();showMessage('收送日或批次日期讀取失敗，請重新開啟飯店：' + error.message); return; }
+                catch (error) { window.stopInventoryBatchState();showMessage('批次日期讀取失敗，請重新開啟飯店：' + error.message); return; }
                 finally { xidasiOpening = false; }
                 if (opening !== xidasiOpeningSequence || document.getElementById('homeView').classList.contains('hidden')) return;
             }
