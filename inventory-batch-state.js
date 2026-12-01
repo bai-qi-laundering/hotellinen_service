@@ -35,7 +35,20 @@
   const date=day(receipt.date),previous=day(state?.latestSignedReceiptDate);
   if(!date||!receipt.id)throw Error('簽收單據缺少日期或識別碼');
   if(previous>=date)return null; // The other party or department signing the same car must not unlock a batch.
-  return {latestSignedReceiptDate:date,latestSignedReceiptId:receipt.id,lockedDate:'',lockedDepartment:'',departmentLockedDates:null,updatedAt:now};
+  return {latestSignedReceiptDate:date,latestSignedReceiptId:receipt.id,lockedDate:'',lockedDepartment:'',departmentLockedDates:null,latestCloseReason:'signature',updatedAt:now};
+ }
+ // Logistics marks a saved unsigned receipt closed two days after its date at
+ // noon in Taiwan. Closing must advance the inventory cursor without a signature.
+ function autoClosePatch(state,receipt,now){
+  const date=day(receipt?.date),locked=day(state?.lockedDate);
+  if(!date||!receipt?.id||!locked||locked!==date||receipt.manualDeletedReceipt||
+     !Array.isArray(receipt.items)||!receipt.items.length)return null;
+  if(day(state.latestSignedReceiptDate)>date)return null;
+  const closeAt=Date.parse(date+'T12:00:00+08:00')+2*86400000;
+  if(!Number.isFinite(closeAt)||now<closeAt)return null;
+  return {latestSignedReceiptDate:date,latestSignedReceiptId:receipt.id,
+   latestCloseReason:receipt.driverSig||receipt.clientSig?'signature':'automatic',lockedDate:'',lockedDepartment:'',
+   departmentLockedDates:null,updatedAt:now};
  }
  function departmentDate(state,department,primary,targetForDay,primaryTargetForDay){
   const expected=nextDate(state.latestSignedReceiptDate,targetForDay);
@@ -58,6 +71,6 @@
   if(state.lockedDate)return {departmentLockedDates:{[normalize(department)]:expected},lockedAt:Date.now()};
   return {lockedDate:expected,lockedDepartment:normalize(department),lockedAt:Date.now()};
  }
- const api={key,usesReceiptLock,scheduleDepartment,departmentDate,day,nextDate,signedPatch,validate};
+ const api={key,usesReceiptLock,scheduleDepartment,departmentDate,day,nextDate,signedPatch,autoClosePatch,validate};
  if(typeof module==='object'&&module.exports)module.exports=api;else root.InventoryBatchState=api;
 })(typeof window==='object'?window:globalThis);

@@ -110,6 +110,24 @@ test('花季制服可依實際送回日期登記，其餘部門維持各館簽�
  assert.equal(batch.usesReceiptLock('花季Ｃ館','制服'),false);
 });
 
+test('已進物流的無簽名單逾兩日自動結單，才能解除 11/27 日期鎖',()=>{
+ const state={latestSignedReceiptDate:'2026-11-26',lockedDate:'2026-11-27',lockedDepartment:'餐廳'};
+ const receipt={id:'2026-11-27_禾寓_餐廳',date:'2026-11-27',items:[{itemName:'口布',originalQty:'1'}]};
+ const closeAt=Date.parse('2026-11-27T12:00:00+08:00')+2*86400000;
+ assert.equal(batch.autoClosePatch(state,receipt,closeAt-1),null);
+ assert.equal(batch.autoClosePatch(state,{...receipt,items:[]},closeAt),null);
+ assert.equal(batch.autoClosePatch(state,{...receipt,manualDeletedReceipt:true},closeAt),null);
+ assert.equal(batch.autoClosePatch({...state,lockedDate:'2026-11-28'},receipt,closeAt),null);
+ const patch=batch.autoClosePatch(state,receipt,closeAt);
+ assert.equal(patch.latestSignedReceiptDate,'2026-11-27');
+ assert.equal(patch.latestCloseReason,'automatic');
+ assert.equal(patch.lockedDate,'');
+ assert.equal(patch.departmentLockedDates,null);
+ assert.equal(batch.autoClosePatch({...state,latestSignedReceiptDate:'2026-11-28'},receipt,closeAt),null);
+ const page=fs.readFileSync('index.html','utf8');
+ assert.match(page,/InventoryBatchState\.autoClosePatch\(stateSnapshot\.data\(\),found,now\)/);
+});
+
 test('H2O uniform bypasses the shared receipt date while the other departments remain locked',()=>{
  assert.equal(batch.usesReceiptLock('H2O','制服'),false);
  assert.equal(batch.usesReceiptLock('Ｈ２Ｏ','制服部'),false);

@@ -218,7 +218,7 @@
     <script src="inventory-progress.js?v=20261123-after-pillowcase"></script>
     <script src="inventory-date-lock.js?v=20261122-record-completion"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="inventory-batch-state.js?v=20261129-department-dates"></script>
+    <script src="inventory-batch-state.js?v=20261201-auto-close"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
     <script src="sendwash-core.js?v=20261119-nikko"></script>
     <script src="sendwash-verification.js?v=20261123-shared-batch"></script>
@@ -1503,6 +1503,29 @@
                             const patch={latestSignedReceiptDate:'2026-11-28',latestSignedReceiptId:signed.id,lockedDate:'',updatedAt:Date.now()};
                             tx.set(ref,patch,{merge:true});
                             return {...state,...patch};
+                        });
+                        if(repaired)inventoryBatchState={...repaired,base};
+                    }
+                    // The logistics page closes a saved receipt after two days even if no
+                    // one signed it. Reconcile that same closed receipt before opening
+                    // the next inventory batch; only the locked date and department are read.
+                    const closedDate=inventoryBatchState?.lockedDate;
+                    if(closedDate){
+                        const dept=inventoryBatchState.lockedDepartment||getDefaultDept(base);
+                        const plan=window.FlowerReceipts.variantReceiptIds(closedDate,base,dept);
+                        const ref=doc(db,'inventory_batch_states',InventoryBatchState.key(base));
+                        const repaired=await runTransaction(db,async tx=>{
+                            const stateSnapshot=await tx.get(ref);
+                            if(!stateSnapshot.exists()||stateSnapshot.data().lockedDate!==closedDate)return null;
+                            const receipts=[];
+                            for(const id of plan.ids)receipts.push(await tx.get(doc(db,'logistics_records',id)));
+                            const now=Date.now();
+                            const found=receipts.map(snapshot=>snapshot.exists()?{id:snapshot.id,...snapshot.data()}:null)
+                                .find(receipt=>InventoryBatchState.autoClosePatch(stateSnapshot.data(),receipt,now));
+                            if(!found)return null;
+                            const update=InventoryBatchState.autoClosePatch(stateSnapshot.data(),found,now);
+                            tx.set(ref,update,{merge:true});
+                            return {...stateSnapshot.data(),...update};
                         });
                         if(repaired)inventoryBatchState={...repaired,base};
                     }
