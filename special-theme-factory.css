@@ -52,10 +52,10 @@ header.sticky .grid { gap: 8px !important; margin-top: 14px !important; }
 [data-action=confirm-office] { background: var(--teal) !important; border-radius: 18px !important; font-size: 20px !important; }
 
 #officePane > p { font-size: 16px !important; color: #57534e !important; }
-#sheetList > article { border: 3px solid var(--teal2) !important; border-radius: 22px !important; box-shadow: 0 5px 0 var(--teal2) !important; background: var(--paper) !important; }
-#sheetList > article > header { background: var(--amber) !important; color: var(--ink) !important; border-bottom: 3px solid #d97706; }
-#sheetList > article > header h2 { font-size: 34px !important; letter-spacing: .1em; }
-#sheetList > article > header p { color: #78350f !important; font-size: 15px !important; }
+#sheetList article { border: 3px solid var(--teal2) !important; border-radius: 22px !important; box-shadow: 0 5px 0 var(--teal2) !important; background: var(--paper) !important; }
+#sheetList article > header { background: var(--amber) !important; color: var(--ink) !important; border-bottom: 3px solid #d97706; }
+#sheetList article > header h2 { font-size: 34px !important; letter-spacing: .1em; }
+#sheetList article > header p { color: #78350f !important; font-size: 15px !important; }
 [data-office-row] { border-bottom: 2px solid var(--line) !important; padding: 16px 0 !important; }
 [data-office-row] label, [data-office-row] .text-xs.text-slate-400 { font-size: 14px !important; color: var(--teal) !important; }
 input[data-office-for] { font-size: 24px !important; border: 3px solid var(--line) !important; border-radius: 12px !important; padding: 10px 12px !important; background: #fff !important; }
@@ -134,10 +134,10 @@ input[data-office-for] { flex: 1 1 auto !important; min-width: 0 !important; wid
     [data-action=open-item] .min-w-0 > span.text-red-600 { font-size: 12px !important; padding: 2px 6px; }
 
     #sheetList { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-items: start; }
-    #sheetList > article { border-width: 2px !important; border-radius: 14px !important; box-shadow: 0 2px 0 var(--teal2) !important; margin-bottom: 0 !important; }
-    #sheetList > article > header { padding: 10px 12px !important; }
-    #sheetList > article > header h2 { font-size: 22px !important; }
-    #sheetList > article > header p { font-size: 13px !important; }
+    #sheetList article { border-width: 2px !important; border-radius: 14px !important; box-shadow: 0 2px 0 var(--teal2) !important; margin-bottom: 0 !important; }
+    #sheetList article > header { padding: 10px 12px !important; }
+    #sheetList article > header h2 { font-size: 22px !important; }
+    #sheetList article > header p { font-size: 13px !important; }
     [data-office-row] { padding: 8px 0 !important; }
     input[data-office-for] { font-size: 16px !important; padding: 6px 8px !important; border-width: 2px !important; }
     [data-office-row] .text-2xl { font-size: 22px !important; }
