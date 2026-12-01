@@ -14,8 +14,22 @@
         .day-card { flex: 0 0 86%; scroll-snap-align: start; }
         @media (min-width: 800px) { .day-card { flex-basis: 340px; } }
         .step-btn { width: 48px; height: 48px; border-radius: 12px; font-size: 28px; font-weight: 900; background: #e2e8f0; }
+        #sheetList > [data-office-history-bar],
+        #sheetList > [data-office-history-list],
+        #sheetList > [data-office-open-list] { grid-column: 1 / -1; }
+        [data-action="toggle-office-history"] { display: block; width: 100%; margin: 0 0 12px; min-height: 56px; padding: 14px 16px; border-radius: 18px; border: 3px solid #134e4a; background: #fffdf7; color: #134e4a; font-size: 20px; font-weight: 900; text-align: left; }
+        [data-action="toggle-office-history"][aria-expanded="true"] { background: #134e4a; color: #fff; }
+        [data-office-history-note] { margin: 0 0 8px; font-size: 15px; font-weight: 900; color: #57534e; }
+        [data-office-history-date] { margin: 8px 0; font-size: 20px; font-weight: 900; color: #134e4a; }
+        @media (min-width: 768px) {
+            #sheetList > [data-office-history-list],
+            #sheetList > [data-office-open-list] { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+            #sheetList [data-office-history-date],
+            #sheetList [data-office-history-note],
+            #sheetList [data-office-empty] { grid-column: 1 / -1; }
+        }
     </style>
-    <link rel="stylesheet" href="special-theme-factory.css?v=20261111-desktop">
+    <link rel="stylesheet" href="special-theme-factory.css?v=20261201-office-history">
 </head>
 <body class="pb-10">
     <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-4 py-2 rounded-full text-sm font-bold opacity-0 pointer-events-none z-[80] transition-opacity"></div>
@@ -92,6 +106,7 @@
     <script type="module">
         import { FALLBACK_HOTELS, SPECIAL_MOCK_KEY, REWORK_REASONS } from './special-config.js?v=20261027-special';
         import { shipDateLabel } from './special-shipdate.js?v=20261027-special';
+        import { partitionOfficeSheets, groupOfficeHistory } from './special-office-view.js?v=20261201-office-history';
         import { signItem, reworkItem, sendSheet, updateOfficeName, foldCards, spreadCards, washSlips, officeSheets, searchableOfficeSheets, officeOutstanding, officeQtyFlags, foldedHandedQty, reworkBadge, reworkNote, signedMark, signPoolQty, signWashBatch, signSpreadItem, returnToWash, itemTrail, normalizeInFlight, departmentReadPlan, demoDepartmentDocs, newSpecialId } from './special-flow.js?v=20261127-rework-wash';
         import { inventoryCatalog, buildInventoryWrites, mergeOfficeInventoryRecord } from './special-inventory.js?v=20261126-partial-office';
         import { taipeiParts, taipeiToday, formatTaipeiStamp, formatMd } from './special-time.js?v=20261027-inventory';
@@ -113,6 +128,7 @@
         const mode = dept;
         let returnQty = 1;
         let officeChecked = new Set();
+        let officeHistoryOpen = false;
         let officeActual = {};
         let washActual = {};
         let popupSlip = null;
@@ -465,18 +481,7 @@
                 return;
             }
             const today = taipeiToday();
-            const shippingToday = [];
-            const sentToday = [];
-            const otherSheets = [];
-            matches.forEach(({sheet, index}) => {
-                const stamp = sheet.sentAt ? new Date(sheet.sentAt) : null;
-                const isToday = sheet.sent && stamp && Number.isFinite(stamp.getTime()) && taipeiToday(stamp) === today;
-                const entry = {sheet, index};
-                if (sheet.sent && sheet.shipDate === today) shippingToday.push(entry);
-                else if (isToday) sentToday.push(entry);
-                else otherSheets.push(entry);
-            });
-            sentToday.sort((a, b) => Date.parse(b.sheet.sentAt) - Date.parse(a.sheet.sentAt));
+            const { open, history } = partitionOfficeSheets(matches);
             const renderSheet = ({sheet, index}, grouped = false) => {
                 const rows = (sheet.byDate || [{ date: '', items: sheet.items }]).map(bucket => {
                     const lines = bucket.items.map(item => {
@@ -489,19 +494,19 @@
                     const field = sheet.sent
                         ? `<div class="text-xs font-bold text-slate-400">出貨品名</div><div class="text-lg font-black">${name}</div>`
                         : `<label class="block text-xs font-bold text-slate-400">出貨品名</label><input data-office-for="${esc(item.id)}" data-hotel="${esc(sheet.hotel)}" data-testid="office-name" value="${name}" autocomplete="off" class="w-full border-b-2 text-lg font-black outline-none py-1 px-1 rounded-sm ${bad ? 'border-red-500 bg-red-50' : 'border-blue-300 bg-blue-50/40'}">`;
-                    const thumb = item.foldSignature
-                        ? `<img src="${esc(item.foldSignature)}" alt="摺疊簽名" class="h-12 max-w-[88px] border rounded bg-white object-contain">`
-                        : '<span class="text-xs text-slate-400">無簽名</span>';
                     const flagEvent = (item.history || []).slice().reverse().find(event => event.type === 'office-qty');
                     const flag = mismatch || item.officeQtyFlag
-                        ? `<p class="mt-2 rounded-lg bg-red-50 border border-red-300 px-3 py-2 text-sm font-black text-red-700">數量不符：摺疊送出 ${handed}，辦公室實收 ${item.officeQtyFlag ? item.officeReceived : got}${flagEvent ? `・${esc(formatTaipeiStamp(flagEvent.time))}` : ''}</p>${flagEvent?.signature ? `<img src="${esc(flagEvent.signature)}" alt="辦公室簽名" class="mt-1 h-12 border rounded bg-white">` : ''}`
+                        ? `<p class="mt-2 rounded-lg bg-red-50 border border-red-300 px-3 py-2 text-sm font-black text-red-700">數量不符：摺疊送出 ${handed}，辦公室實收 ${item.officeQtyFlag ? item.officeReceived : got}${flagEvent ? `・${esc(formatTaipeiStamp(flagEvent.time))}` : ''}</p>`
+                        : '';
+                    const foldedAt = item.foldSignedAt
+                        ? `<p class="mt-2 text-xs font-bold text-slate-500">摺疊 ${esc(formatTaipeiStamp(item.foldSignedAt))}</p>`
                         : '';
                     const ticker = sheet.sent ? '' : `<div class="mt-2 flex items-center gap-3"><button type="button" data-action="office-check" data-id="${esc(item.id)}" class="inline-flex h-14 w-14 items-center justify-center rounded-xl border-4 ${checked ? 'border-green-700 bg-green-600 text-white' : 'border-slate-400 bg-white'} text-2xl font-black">${checked ? '✓' : ''}</button><span class="font-black">收到</span><button type="button" class="step-btn" data-action="office-step" data-id="${esc(item.id)}" data-dir="-1">－</button><b class="text-2xl">${got}</b><button type="button" class="step-btn" data-action="office-step" data-id="${esc(item.id)}" data-dir="1">＋</button><span class="font-bold text-slate-500">實收</span></div>`;
                     return `<div class="py-3 border-b border-slate-100" data-office-row="${esc(item.id)}">
                         <div class="flex items-center gap-3">${field}<span class="text-right"><span class="block text-xs font-bold text-slate-400">摺疊送出</span><span class="text-2xl font-black text-slate-700">${handed}</span></span></div>
                         <p class="mt-1 text-sm font-bold text-slate-700">飯店送出：${esc(item.receivedDate || "未記錄")}</p>
                         ${lineTrail(item)}
-                        <div class="mt-2 flex items-center gap-2 text-xs font-bold text-slate-500">${thumb}<span>摺疊 ${esc(formatTaipeiStamp(item.foldSignedAt))}</span></div>
+                        ${foldedAt}
                         ${ticker}${flag}
                     </div>`;
                     }).join('');
@@ -515,26 +520,27 @@
                 const hasSelection = selectedIds.length > 0;
                 const flags = officeQtyFlags(docs, selectedIds, officeActual);
                 const footer = sheet.sent
-                    ? `<div class="mt-3 rounded-xl bg-green-50 border border-green-200 p-3 text-green-800 font-black">已送出 ${esc(formatTaipeiStamp(sheet.sentAt))}${sheet.officeSignature ? `<img src="${esc(sheet.officeSignature)}" alt="辦公室簽名" class="mt-2 h-16 bg-white border rounded">` : ''}</div>`
+                    ? `<div class="mt-3 rounded-xl bg-green-50 border border-green-200 p-3 text-green-800 font-black">已送出 ${esc(formatTaipeiStamp(sheet.sentAt))}</div>`
                     : `${flags.length ? `<p class="mt-3 text-sm font-black text-red-700">有數量不符，簽名後會留下是誰、什麼時候標的。</p>` : ''}<button type="button" data-action="open-office" data-sheet="${index}" data-testid="office-send" class="w-full mt-3 py-4 rounded-xl font-black text-lg ${hasSelection ? 'bg-blue-700 text-white' : 'bg-slate-300 text-slate-600'}" ${hasSelection ? '' : 'disabled'}>${hasSelection ? `簽名送出已勾選的 ${selectedIds.length} 項` : '請勾選這次要送出的品項'}</button>`;
                 const tag = grouped ? 'section' : 'article';
                 const style = grouped ? 'border-t border-slate-200 pt-3' : 'bg-white rounded-2xl shadow border border-slate-200 overflow-hidden mb-4';
-                return `<${tag} class="${style}" data-sheet-index="${index}">
-                    <header class="${grouped ? 'px-4 text-slate-900' : 'bg-blue-800 text-white p-4'}"><h2 class="${grouped ? 'text-xl' : 'text-3xl'} font-black">${esc(sheet.hotel)}</h2><p class="${grouped ? 'text-slate-600' : 'text-blue-100'} text-sm font-bold mt-1">${sheet.sent ? esc(shipDateLabel(sheet.shipDate, sheet.shipRule)) : "打單日期於辦公室送出時計算"}</p></header>
+                const shipLine = sheet.sent ? (shipDateLabel(sheet.shipDate, sheet.shipRule) || '未記錄出貨日') : '打單日期於辦公室送出時計算';
+                return `<${tag} class="${style}" data-sheet-index="${index}"${sheet.sent ? ' data-office-history-sheet' : ''}>
+                    <header class="${grouped ? 'px-4 text-slate-900' : 'bg-blue-800 text-white p-4'}"><h2 class="${grouped ? 'text-xl' : 'text-3xl'} font-black">${esc(sheet.hotel)}</h2><p class="${grouped ? 'text-slate-600' : 'text-blue-100'} text-sm font-bold mt-1">${esc(shipLine)}</p></header>
                     <div class="px-4 pb-4">${rows}${footer}</div>
                 </${tag}>`;
             };
-            const shippingCard = shippingToday.length ? `
-                <article class="bg-white rounded-2xl shadow border border-blue-200 overflow-hidden mb-4" data-testid="office-shipping-today">
-                    <header class="bg-blue-800 text-white p-4"><h2 class="text-2xl font-black">今天出貨</h2><p class="mt-1 text-sm font-bold">${esc(today)}｜${shippingToday.length} 張</p></header>
-                    ${shippingToday.map(entry => renderSheet(entry, true)).join('')}
-                </article>` : '';
-            const todayCard = sentToday.length ? `
-                <article class="bg-white rounded-2xl shadow border border-emerald-200 overflow-hidden mb-4" data-testid="office-sent-today">
-                    <header class="bg-emerald-800 text-white p-4"><h2 class="text-2xl font-black">今天已送出${shippingToday.length ? '（其他出貨日）' : ''}</h2><p class="mt-1 text-sm font-bold">${esc(today)}｜${sentToday.length} 張</p></header>
-                    ${sentToday.map(entry => renderSheet(entry, true)).join('')}
-                </article>` : '';
-            host.innerHTML = shippingCard + todayCard + otherSheets.map(entry => renderSheet(entry)).join('');
+            const historyGroups = groupOfficeHistory(history);
+            const historyButton = history.length ? `<div data-office-history-bar><button type="button" data-action="toggle-office-history" data-testid="office-history-toggle" aria-expanded="${officeHistoryOpen ? 'true' : 'false'}" aria-controls="officeHistoryList">${officeHistoryOpen ? '收合歷史紀錄' : '查看歷史紀錄'}（${history.length} 張）</button></div>` : '';
+            const historyList = officeHistoryOpen && history.length ? `<div id="officeHistoryList" data-office-history-list><p data-office-history-note>依出貨日排列，最新的在最前面</p>${historyGroups.map(group => {
+                const label = group.shipDate ? `出貨日 ${formatMd(group.shipDate)}${group.shipDate === today ? '（今天）' : ''}` : '未記錄出貨日';
+                return `<h3 data-office-history-date data-ship-date="${esc(group.shipDate)}">${esc(label)}・${group.entries.length} 張</h3>${group.entries.map(entry => renderSheet(entry)).join('')}`;
+            }).join('')}</div>` : '';
+            const searching = document.getElementById('foldSearch').value.trim() !== '';
+            const openList = `<div data-office-open-list>${open.length
+                ? open.map(entry => renderSheet(entry)).join('')
+                : `<p data-office-empty class="text-center text-slate-500 font-bold py-8">${searching ? '待送出沒有符合搜尋的單' : '目前沒有待送出的特處'}</p>`}</div>`;
+            host.innerHTML = historyButton + historyList + openList;
             host.querySelectorAll('[data-office-for]').forEach(input => {
                 input.addEventListener('input', () => paintOfficeInput(input));
                 input.addEventListener('change', () => saveOfficeName(input));
@@ -906,7 +912,8 @@
             const button = event.target.closest('[data-action]');
             if (!button || saving) return;
             const action = button.dataset.action;
-            if (action === 'open-item') openItem(button.dataset.id);
+            if (action === 'toggle-office-history') { officeHistoryOpen = !officeHistoryOpen; renderSheets(); }
+            else if (action === 'open-item') openItem(button.dataset.id);
             else if (action === 'close-popup') closeItem();
             else if (action === 'clear-fold') foldPad?.clear();
             else if (action === 'confirm-sign') confirmSign();

@@ -15,5 +15,5 @@ test('special cards shrink only on wide screens', () => {
     assert.match(desktop, /font-size: 22px !important/);
     assert.equal(desktop.includes('min-height: 78px'), false);
     const page = fs.readFileSync(new URL('../special.html', import.meta.url), 'utf8');
-    assert.match(page, /special-theme-factory\.css\?v=20261111-desktop/);
+    assert.match(page, /special-theme-factory\.css\?v=20261201-office-history/);
 });
