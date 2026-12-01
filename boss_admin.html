@@ -161,6 +161,9 @@
                     <span class="text-gray-500 font-medium text-sm">共 <span id="invRecordCount" class="font-bold text-blue-600">0</span> 筆單據</span>
                 </div>
                 <div class="flex gap-2">
+                    <button onclick="document.getElementById('openDatesPanel').hidden=false;loadOpenDates()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 rounded-lg transition-colors text-sm shadow-sm">
+                        🔒 盤點開放日期
+                    </button>
                     <button onclick="batchChangeInventoryDate()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold px-4 py-2 rounded-lg transition-colors text-sm shadow-sm flex items-center gap-1">
                         📅 批量改日期
                     </button>
@@ -388,12 +391,20 @@
         </div>
         <pre id="flowerCleanupOutput" class="whitespace-pre-wrap"></pre>
     </section>
+    <section id="openDatesPanel" hidden class="fixed inset-4 z-[50000] bg-white border-2 rounded-xl p-4 overflow-auto shadow-xl">
+        <h2 class="text-xl font-bold">盤點開放日期</h2>
+        <p class="text-sm text-gray-600 my-2">現場只能填寫這裡的日期。物流簽收（或兩天未簽自動結單）後，雲端會自動換成下一批。收送日臨時變動時在這裡更改；這批已填的數量與物流單品項會一起搬到新日期。</p>
+        <div class="flex gap-3 my-3">
+            <button onclick="loadOpenDates()" class="p-3 bg-blue-100 rounded font-bold">重新讀取</button>
+            <button onclick="document.getElementById('openDatesPanel').hidden=true" class="p-3 bg-gray-100 rounded font-bold">關閉</button>
+        </div>
+        <div id="openDatesOutput"></div>
+    </section>
     <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="inventory-batch-state.js?v=20261128-h2o-uniform"></script>
+    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261202-open-date"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
-        import { reconcileRemovedSignature } from './inventory-batch-reconcile.js?v=20261126-rollback';
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
         import { initializeFirestore, memoryLocalCache, collection, query, where, getDocs, getDocsFromServer, getDocFromServer, doc, setDoc, getDoc, deleteDoc, writeBatch, runTransaction } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
         import { itemMatchesName, legacyDatePrefixes, receiptInventoryIdentity, receiptTotalItems, addInventoryQuantity, outletReceiptDetails } from './logistics-items.js?v=20261019-same-names';
@@ -837,8 +848,7 @@
             const newLogId = `${newDate}_${hotelKeyword}_${deptName}`;
             const oldLogRef = doc(db, 'logistics_records', oldLogId);
             const newLogRef = doc(db, 'logistics_records', newLogId);
-            const stateRef=doc(db,'inventory_batch_states',InventoryBatchState.key(hotelKeyword));
-            const [oldLogSnap, newLogSnap, stateSnap] = await Promise.all([tx.get(oldLogRef),tx.get(newLogRef),tx.get(stateRef)]);
+            const [oldLogSnap, newLogSnap] = await Promise.all([tx.get(oldLogRef),tx.get(newLogRef)]);
 
             let oldLogData = oldLogSnap.exists() ? oldLogSnap.data() : null;
             let oldItems = oldLogData ? [...(oldLogData.items || [])] : [];
@@ -882,8 +892,6 @@
             const batch = tx;
             batch.set(newInvRef, newInvData);
             batch.delete(oldInvRef);
-            if(stateSnap.exists()&&stateSnap.data().lockedDate===oldDate)
-                batch.set(stateRef,{lockedDate:newDate,updatedAt:Date.now()},{merge:true});
 
             if (oldLogSnap.exists()) {
                 if (oldItems.length > 0) batch.set(oldLogRef, { items: oldItems }, { merge: true });
@@ -2600,16 +2608,8 @@
                     openLogDetailDocIds.delete(docId);
                     populateLogDropdowns();
                     applyLogFilters();
-                    try {
-                        const result = await reconcileRemovedSignature({db, hotel:hKey, date:dDate,
-                            templateRows:masterData, batchState:InventoryBatchState, scopedReads:ScopedReads,
-                            api:{doc,collection,query,where,getDocsFromServer,getDocFromServer,runTransaction}});
-                        showToast(result.changed ? '✅ 已刪除誤簽單據，盤點日期已退回' :
-                            result.reason === 'same-day-signature' ? '⚠️ 同批其他部門仍有簽名，盤點日期未退回' :
-                            '🗑️ 物流單據已刪除（可從誤刪救援撈回）');
-                    } catch(error) {
-                        showToast('⚠️ 單據已刪除，但盤點日期未退回：'+error.message);
-                    }
+                    // 盤點日期由雲端函式依簽名刪除自動退回；無法退回時「盤點開放日期」會標示待核對。
+                    showToast('🗑️ 物流單據已刪除（可從誤刪救援撈回），盤點日期由雲端自動退回');
                 } else {
                     await deleteDoc(doc(db, collectionName, docId));
                     showToast("🗑️ 紀錄已成功刪除！");
@@ -3076,6 +3076,92 @@
             return JSON.stringify(sort(JSON.parse(JSON.stringify(data))));
         }
         let flowerCleanupPlan = [];
+        // ===== 盤點開放日期 =====
+        let openDateRows = [];
+        const openDateEsc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        window.loadOpenDates = async function() {
+            const out = document.getElementById('openDatesOutput');
+            out.textContent = '讀取中…';
+            try {
+                const [template, summary] = await Promise.all([
+                    getDocFromServer(doc(db, 'inventory_config', 'master_template')),
+                    getDocFromServer(doc(db, 'inventory_config', 'open_dates')),
+                ]);
+                const schedules = template.data()?.deliverySchedules || [];
+                const rows = template.data()?.items || masterData;
+                const batches = summary.exists() ? summary.data().batches || {} : {};
+                const map = new Map();
+                for (const row of rows) {
+                    const batch = InventoryOpenDate.batchFor(row.baseName, row.deptName, schedules);
+                    if (!batch) continue;
+                    if (!map.has(batch.id)) map.set(batch.id, { batch, hotels: new Set() });
+                    map.get(batch.id).hotels.add(row.hotel);
+                }
+                for (const [id, entry] of Object.entries(batches)) if (!map.has(id))
+                    map.set(id, { batch: { id, key: entry.key || id, department: entry.department || '' }, hotels: new Set() });
+                openDateRows = [...map.values()].map(row => ({ ...row, entry: batches[row.batch.id] || null }))
+                    .sort((a, b) => Number(!!b.entry?.needsReview) - Number(!!a.entry?.needsReview) || a.batch.id.localeCompare(b.batch.id, 'zh-Hant'));
+                const source = { signature: '簽收', automatic: '自動結單', boss: '老闆頁', migration: '初始化', revert: '撤銷退回' };
+                out.innerHTML = `<table class="w-full text-left border-collapse"><thead><tr class="bg-gray-100">
+                    <th class="p-2">飯店／批次</th><th class="p-2">開放日期</th><th class="p-2">上次簽收</th><th class="p-2">來源</th><th class="p-2">更改為</th></tr></thead><tbody>` +
+                    openDateRows.map((row, index) => `<tr class="border-b ${row.entry?.needsReview ? 'bg-red-50' : ''}">
+                        <td class="p-2 font-bold">${openDateEsc(row.batch.key)}${row.batch.department ? '｜' + openDateEsc(row.batch.department) : ''}
+                            ${row.entry?.needsReview ? `<div class="text-red-700 text-sm font-bold">⚠️ ${openDateEsc(row.entry.needsReview)}</div>` : ''}</td>
+                        <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || '未設定（現場暫停）')}</td>
+                        <td class="p-2">${openDateEsc(row.entry?.latestSignedReceiptDate || '—')}</td>
+                        <td class="p-2">${openDateEsc(source[row.entry?.openSetBy] || row.entry?.openSetBy || '—')}</td>
+                        <td class="p-2 whitespace-nowrap"><input type="date" id="openDateInput${index}" value="${openDateEsc(row.entry?.openDate || '')}" class="border rounded p-1">
+                            <button onclick="changeOpenDate(${index})" class="ml-1 px-3 py-1 bg-indigo-600 text-white rounded font-bold">更改</button></td></tr>`).join('') +
+                    '</tbody></table>';
+            } catch (error) {
+                out.textContent = '讀取失敗：' + error.message;
+            }
+        };
+        window.changeOpenDate = async function(index) {
+            const row = openDateRows[index];
+            const newDate = document.getElementById('openDateInput' + index)?.value || '';
+            if (!row || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return alert('請選擇日期');
+            const oldDate = row.entry?.openDate || '';
+            if (oldDate === newDate && !row.entry?.needsReview) return;
+            const name = row.batch.key + (row.batch.department ? '｜' + row.batch.department : '');
+            const signed = row.entry?.latestSignedReceiptDate || '';
+            if (!confirm(`把 ${name} 的開放日期從 ${oldDate || '未設定'} 改成 ${newDate}？` +
+                (oldDate && oldDate !== newDate ? `\n${oldDate} 已填的盤點數量與物流單品項會一起搬到 ${newDate}。` : '') +
+                (signed && newDate <= signed ? `\n⚠️ ${newDate} 不晚於上次簽收日 ${signed}，請確認。` : ''))) return;
+            const out = document.getElementById('openDatesOutput');
+            try {
+                let moved = 0;
+                const hotels = [...row.hotels];
+                if (oldDate && oldDate !== newDate && hotels.length) {
+                    out.textContent = `正在搬移 ${oldDate} 的盤點數量…`;
+                    for (let i = 0; i < hotels.length; i += 30) {
+                        const snap = await getDocsFromServer(query(collection(db, 'inventory_records'),
+                            where('date', '==', oldDate), where('hotel', 'in', hotels.slice(i, i + 30))));
+                        for (const record of snap.docs) {
+                            const data = record.data();
+                            if (data.item === '_MANUAL_BORDER_') continue;
+                            await moveInventoryRecordWithLogistics(record.id, oldDate, newDate, data.hotel, data.item);
+                            moved++;
+                        }
+                    }
+                }
+                await runTransaction(db, async tx => {
+                    const ref = doc(db, 'inventory_batch_states', row.batch.id);
+                    const snap = await tx.get(ref);
+                    const state = snap.exists() ? snap.data() : {};
+                    const patch = { openDate: newDate, lockedDate: newDate, lockedDepartment: '', departmentLockedDates: null,
+                        openSetBy: 'boss', needsReview: '', hotel: row.batch.key, department: row.batch.department, updatedAt: Date.now() };
+                    tx.set(ref, patch, { merge: true });
+                    tx.set(doc(db, 'inventory_config', 'open_dates'),
+                        { batches: { [row.batch.id]: InventoryOpenDate.summaryEntry({ ...state, ...patch }, row.batch) } }, { merge: true });
+                });
+                showToast(`✅ ${name} 開放日期已改為 ${newDate}${moved ? `，搬移 ${moved} 筆數量` : ''}`);
+            } catch (error) {
+                alert('更改未完成：' + error.message + '\n已搬移的數量會留在新日期，請重新讀取後核對。');
+            }
+            await loadOpenDates();
+        };
+
         window.previewFlowerCleanup = async function() {
             const output = document.getElementById('flowerCleanupOutput');
             const cleanupText = document.getElementById('logFetchHotel').value;

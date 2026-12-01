@@ -1,0 +1,198 @@
+/* 盤點開放日期：一間實體飯店一批，收送日設定單獨列出的非房務部門自成一批。
+ * 簽收（或兩天未簽自動結單）後由雲端函式寫入下一批 openDate，現場只能寫入 openDate。
+ * 瀏覽器與 Cloud Functions 共用；需先載入 flower-branch.js。 */
+(function (root) {
+    const TODAY_HOTELS = ['歐遊', 'H2O', '花季Ａ館', '花季Ｃ館', '花季', '文七', '好六', '媚力泊'];
+    const YESTERDAY_HOTELS = ['捷中正'];
+    const SUMMARY_PATH = ['inventory_config', 'open_dates'];
+    const STATE_COLLECTION = 'inventory_batch_states';
+
+    const norm = value => String(value ?? '').normalize('NFKC').replace(/\s/g, '');
+    // 「A館 房務」取最後一段；房務部／餐飲部視同房務／餐飲。
+    function dept(value) {
+        const parts = String(value ?? '').normalize('NFKC').trim().split(/\s+/);
+        const last = norm(parts[parts.length - 1]);
+        return last === '房務部' || last === '餐飲部' ? last.slice(0, -1) : last;
+    }
+    function key(hotel) {
+        const branch = root.FlowerBranch && root.FlowerBranch.batchKey(hotel);
+        if (branch) return branch;
+        const name = norm(hotel);
+        if (name === '承億休閒' || name === '承億健身房') return '承億';
+        if (name === '日航休閒' || name === '日航休閒中心') return '日航';
+        return name;
+    }
+    // H2O、花季（含 A/C 館）的制服不受簽收批次鎖。
+    function usesReceiptLock(base, department) {
+        const b = norm(key(base) || base);
+        return !(/^制服部?$/.test(dept(department)) && (b === 'H2O' || /^花季(?:[AC]館)?$/.test(b)));
+    }
+    // 物流單的 hotelKeyword／deptName 換回盤點用的實體飯店與部門。
+    function receiptBase(hotelKeyword, deptName) {
+        const branch = root.FlowerBranch;
+        const written = branch ? branch.canonicalWrite(hotelKeyword, deptName) : { hotelKeyword, deptName, building: '' };
+        return {
+            base: written.building ? `${written.hotelKeyword}${written.building}館` : String(written.hotelKeyword || '').trim(),
+            department: dept(written.deptName),
+        };
+    }
+    function scheduleRow(schedules, batchKey, department) {
+        return (Array.isArray(schedules) ? schedules : []).find(row =>
+            key(row.hotel) === batchKey && dept(row.department) === dept(department)) || null;
+    }
+    function batchFor(base, department, schedules) {
+        if (!norm(base) || !usesReceiptLock(base, department)) return null;
+        const batchKey = key(base), d = dept(department);
+        const own = !!d && d !== '房務' && !!scheduleRow(schedules, batchKey, d);
+        return {
+            id: own ? `${batchKey}__${d}` : batchKey,
+            key: batchKey,
+            department: own ? d : '',
+            scheduleDepartment: own ? d : '房務',
+        };
+    }
+
+    const day = value => {
+        const m = String(value || '').match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+    };
+    function addDays(value, amount) {
+        const [y, m, d] = value.split('-').map(Number), date = new Date(Date.UTC(y, m - 1, d + amount));
+        return date.toISOString().slice(0, 10);
+    }
+    const weekday = value => new Date(value + 'T00:00:00Z').getUTCDay();
+    function parseDays(value) {
+        if (Array.isArray(value)) return value.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6);
+        const map = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+        return String(value || '').normalize('NFKC').replace(/星期|禮拜|週|周/g, '').split(/[、,，;；/|\s]+/)
+            .filter(Boolean).map(part => part in map ? map[part] : /^[0-7]$/.test(part) ? Number(part) % 7 : -1)
+            .filter(n => n >= 0);
+    }
+    function deliveryStep(rule) {
+        const value = norm(rule);
+        if (value === '收件後的下一個收送日') return 1;
+        return /^收件後(?:的)?(?:第|下)(?:2|二|兩)個(?:收送日|工作日)$/.test(value) ? 2 : 0;
+    }
+    // 與盤點頁 getTargetDateStr(…, ignoreBatchState=true) 相同：refDate 當天盤點應寫入哪一天的單據。
+    function targetDate(batch, refDate, schedules) {
+        const ref = day(refDate);
+        if (!ref) throw new Error('日期格式錯誤');
+        if (batch.key === '喜達絲') return addDays(ref, 1);
+        const row = scheduleRow(schedules, batch.key, batch.scheduleDepartment);
+        const days = row ? parseDays(row.days) : [], step = row ? deliveryStep(row.rule) : 0;
+        if (days.length && step) {
+            let matched = 0;
+            for (let offset = 1; offset <= 7 * step; offset++) {
+                const candidate = addDays(ref, offset);
+                if (days.includes(weekday(candidate)) && ++matched === step) return candidate;
+            }
+        }
+        if (TODAY_HOTELS.some(word => batch.key.includes(norm(word)))) return ref;
+        if (YESTERDAY_HOTELS.some(word => batch.key.includes(norm(word)))) return addDays(ref, -1);
+        return addDays(ref, 1);
+    }
+    // 已簽收 signedDate 之後的下一張單據日期（一定晚於 signedDate）。
+    function nextOpenDate(signedDate, batch, schedules) {
+        const last = day(signedDate);
+        if (!last) throw new Error('找不到已簽收單據日期');
+        for (let offset = 0; offset <= 60; offset++) {
+            const next = targetDate(batch, addDays(last, offset), schedules);
+            if (next > last) return next;
+        }
+        throw new Error('找不到下一批單據日期，請檢查收送日設定');
+    }
+
+    const filled = value => value !== undefined && value !== null && String(value).trim() !== '';
+    const signed = receipt => !!receipt && !receipt.manualDeletedReceipt && !!(receipt.clientSig || receipt.driverSig);
+    // 簽名從無到有＝結單；從有到無（撤銷、刪單）＝退回。其他寫入不動批次。
+    function signatureChange(before, after) {
+        const was = signed(before), now = signed(after);
+        if (!was && now) return { type: 'signed', receipt: after };
+        if (was && !now) return { type: 'removed', receipt: before };
+        return null;
+    }
+    function advancePatch(state, receipt, nextOpen, now, reason) {
+        const date = day(receipt.date), current = state || {};
+        if (!date || !receipt.id) throw new Error('簽收單據缺少日期或識別碼');
+        const open = day(current.openDate), latest = day(current.latestSignedReceiptDate);
+        // 以開放日期判斷是否已處理：開放的單比這張晚，表示這批已結過（同一車另一部門、另一方簽名或補簽舊單）。
+        const keep = !!open && open > date;
+        if (keep && latest >= date) return null;
+        // 沒有開放日期的舊狀態：只處理不早於已知簽收日的單。
+        if (!open && latest > date) return null;
+        const openDate = keep ? open : nextOpen;
+        // 舊版簽收頁可能已先寫入同一天的 latestSignedReceiptDate；那時前一張沿用原紀錄。
+        const replaces = latest && latest < date;
+        return {
+            latestSignedReceiptDate: date,
+            latestSignedReceiptId: receipt.id,
+            previousSignedReceiptDate: replaces ? latest : day(current.previousSignedReceiptDate),
+            previousSignedReceiptId: replaces ? current.latestSignedReceiptId || '' : current.previousSignedReceiptId || '',
+            openDate,
+            openStartedAt: keep ? current.openStartedAt || null : null,
+            openSetBy: keep ? current.openSetBy || reason : reason,
+            latestCloseReason: reason,
+            // 舊版盤點頁讀 lockedDate；上線過渡期保持一致。
+            lockedDate: openDate,
+            lockedDepartment: '',
+            departmentLockedDates: null,
+            needsReview: '',
+            updatedAt: now,
+        };
+    }
+    function revertPatch(state, receipt, now) {
+        const date = day(receipt.date), current = state || {};
+        if (!date || day(current.latestSignedReceiptDate) !== date) return null;
+        if (current.latestSignedReceiptId && receipt.id && current.latestSignedReceiptId !== receipt.id) return null;
+        if (current.openStartedAt && day(current.openDate) !== date)
+            return { review: `${date} 簽名已撤銷，但下一批 ${day(current.openDate)} 已有盤點數量，日期沒有自動退回，請在老闆頁核對` };
+        if (!day(current.previousSignedReceiptDate))
+            return { review: `${date} 簽名已撤銷，找不到前一張簽收單，日期沒有自動退回，請在老闆頁核對` };
+        return {
+            latestSignedReceiptDate: day(current.previousSignedReceiptDate),
+            latestSignedReceiptId: current.previousSignedReceiptId || '',
+            previousSignedReceiptDate: '',
+            previousSignedReceiptId: '',
+            openDate: date,
+            openStartedAt: null,
+            openSetBy: 'revert',
+            latestCloseReason: 'revert',
+            lockedDate: date,
+            lockedDepartment: '',
+            departmentLockedDates: null,
+            needsReview: '',
+            updatedAt: now,
+        };
+    }
+    // 物流頁：未簽名的單在單據日期後兩天中午自動結單。
+    const closeAt = openDate => Date.parse(day(openDate) + 'T12:00:00+08:00') + 2 * 86400000;
+    const autoCloseDue = (openDate, now) => !!day(openDate) && now >= closeAt(openDate);
+    const closable = (receipt, openDate) => !!receipt && !receipt.manualDeletedReceipt &&
+        day(receipt.date) === day(openDate) && Array.isArray(receipt.items) && receipt.items.length > 0;
+    function summaryEntry(state, batch) {
+        return {
+            openDate: day(state.openDate),
+            key: batch.key,
+            department: batch.department,
+            latestSignedReceiptDate: day(state.latestSignedReceiptDate),
+            openSetBy: state.openSetBy || '',
+            needsReview: state.needsReview || '',
+            updatedAt: state.updatedAt || 0,
+        };
+    }
+    // 盤點存檔：只能寫入開放日期。
+    function checkWrite(entry, date) {
+        if (!entry || !day(entry.openDate)) throw new Error('此飯店尚未設定開放單據日期，請老闆在後台設定，現場暫停填寫');
+        if (day(date) !== day(entry.openDate))
+            throw new Error(`此飯店目前只能填寫 ${day(entry.openDate)} 的單據，請返回重新開啟飯店`);
+    }
+
+    const api = {
+        TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION,
+        dept, key, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
+        targetDate, nextOpenDate, filled, signed, signatureChange, advancePatch, revertPatch,
+        closeAt, autoCloseDue, closable, summaryEntry, checkWrite,
+    };
+    root.InventoryOpenDate = api;
+    if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof globalThis === 'object' ? globalThis : this);

@@ -387,7 +387,10 @@ test('the sign page no longer starts statement generation', () => {
     assert.equal(html.includes('signature-statement-client'), false);
     assert.equal(index.match(/30 9 1,25,28,29,30,31 \* \*/g).length, 2);
     assert.match(index, /Asia\/Taipei/);
-    assert.equal(index.includes('onDocumentWritten'), false);
+    // 唯一的文件觸發是盤點開放日期，不產生對帳單。
+    assert.equal((index.match(/onDocumentWritten\(/g) || []).length, 1);
+    assert.match(index, /inventoryOpenDateOnReceipt = onDocumentWritten\(\{\s*document: 'logistics_records\/\{receiptId\}'/);
+    assert.equal(/inventoryOpenDateOnReceipt[\s\S]*handleBillingSchedule/.test(index), false);
 });
 
 test('Ran auto billing creates two separate cases with the same tax profile and retries once', async () => {

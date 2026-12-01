@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { defineString, defineBoolean, defineSecret } from 'firebase-functions/params';
 import * as logger from 'firebase-functions/logger';
 import { taipeiDate } from './lib/auto-close.js';
@@ -13,6 +14,7 @@ import { issueStatement, testConnection, voidStatement } from './lib/einvoice-is
 import { deliverStatementEmail, resolveSendMethod } from './lib/statement-delivery.js';
 import { statementPdfBuffer } from './lib/statement-pdf.js';
 import nodemailer from 'nodemailer';
+import { handleReceiptWrite, runAutoClose } from './lib/inventory-open-date-service.js';
 
 if (BILLING_CRON !== '30 9 1,25,28,29,30,31 * *' || BILLING_TIME_ZONE !== 'Asia/Taipei') {
     throw new Error('結帳排程常數與部署字串不一致');
@@ -59,6 +61,33 @@ export const autoStatementOnBillingDay = onSchedule({
         logger.error('auto_statement_partial_failure', { date, failures: result.failures });
         throw new Error(`有 ${result.failures.length} 家結帳單未完成，將重試已完成以外的客戶`);
     }
+});
+
+// 盤點開放日期：物流單簽名出現（或撤銷）時，雲端決定下一張盤點單據日期。
+// 沒有簽名變化的寫入直接結束，不讀 Firestore。
+export const inventoryOpenDateOnReceipt = onDocumentWritten({
+    document: 'logistics_records/{receiptId}',
+    region,
+    maxInstances: 5,
+    retry: false,
+}, async event => {
+    const before = event.data?.before?.exists ? event.data.before.data() : null;
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    const result = await handleReceiptWrite({ db, id: event.params.receiptId, before, after });
+    if (result.changed || result.review) logger.info('inventory_open_date', { receipt: event.params.receiptId, ...result });
+});
+
+// 物流單兩天未簽自動結單：每天 12:05（台北）開下一批。沒有到期的批次時只讀 1 份摘要。
+export const inventoryOpenDateAutoClose = onSchedule({
+    schedule: '5 12 * * *',
+    timeZone: 'Asia/Taipei',
+    region,
+    maxInstances: 1,
+    retryCount: 2,
+}, async () => {
+    const result = await runAutoClose({ db, logger });
+    logger.info('inventory_auto_close', { closed: result.closed.length, failures: result.failures?.length || 0 });
+    if (result.failures?.length) throw new Error(`有 ${result.failures.length} 個批次自動結單失敗`);
 });
 
 function staffEmail(request, purpose = 'invoice') {

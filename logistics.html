@@ -110,9 +110,7 @@
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
     <script src="receipt-inventory-read.js?v=20261022-fast-open"></script>
-    <script src="inventory-batch-state.js?v=20261128-h2o-uniform"></script>
     <script type="module">
-        import { reconcileRemovedSignature } from './inventory-batch-reconcile.js?v=20261126-rollback';
         import { correctedOutletGroups } from './outlet-corrections.js?v=20261112';
         import { itemMatchesName, mergeReceiptAfterDeletion, wasManuallyDeleted, addInventoryQuantity, receiptInventoryIdentity, receiptTotalItems, outletReceiptDetails } from './logistics-items.js?v=20261127-delete-persist';
         // 動態匯入可捕捉 SDK 下載失敗，避免永遠停在「載入中」。
@@ -215,16 +213,8 @@
                     deletePromises.push(deleteDoc(doc(db, 'logistics_records', docId)));
                 }
                 await Promise.all(deletePromises);
-                try {
-                    const result = await reconcileRemovedSignature({db, hotel:currentHotel, date:currentDate,
-                        templateRows:masterTemplate, batchState:InventoryBatchState, scopedReads:ScopedReads,
-                        api:{doc,collection,query,where,getDocsFromServer,getDocFromServer,runTransaction}});
-                    showToastMsg(result.changed ? '✅ 已撤銷簽名並退回盤點日期，重新載入中…' :
-                        result.reason === 'same-day-signature' ? '⚠️ 同批其他部門仍有簽名，盤點日期未退回' : '✅ 資料已還原，重新載入中…',
-                        result.reason === 'same-day-signature');
-                } catch(error) {
-                    showToastMsg('⚠️ 簽名已刪除，但盤點日期未退回：'+error.message,true);
-                }
+                // 盤點日期由雲端函式依簽名刪除自動退回；無法退回時會在老闆頁標示待核對。
+                showToastMsg('✅ 資料已還原，盤點日期由雲端自動退回，重新載入中…');
                 fetchData(false, true); 
             } catch(e) {
                 console.error(e);
@@ -273,20 +263,11 @@
         }
 
 
-        function canonicalFlowerWrite(hotel, dept) {
-            const written = FlowerReceipts.canonicalWrite(hotel, dept);
-            return {
-                hotelKeyword: written.hotelKeyword,
-                deptName: written.deptName,
-                batchHotel: written.building ? written.hotelKeyword + written.building + '館' : written.hotelKeyword,
-            };
-        }
 
         // 盤點、簽收、司機簽名都先找同一天同一部門已存在的單（含舊別名編號），有就更新那一張，沒有才建立正規編號。
         async function resolveReceiptWrite(tx, date, hotel, dept) {
             const plan = FlowerReceipts.variantReceiptIds(date, hotel, dept);
-            const snapshots = [];
-            for (const id of plan.ids) snapshots.push(await tx.get(doc(db, 'logistics_records', id)));
+            const snapshots = await Promise.all(plan.ids.map(id => tx.get(doc(db, 'logistics_records', id))));
             const live = snapshots.filter(snapshot => snapshot.exists() && !snapshot.data().manualDeletedReceipt);
             const choice = FlowerReceipts.chooseReceiptId(date, hotel, dept, live.map(snapshot => snapshot.id));
             const snap = snapshots.find(snapshot => snapshot.id === choice.id && snapshot.exists());
@@ -1029,10 +1010,11 @@
                 const clientBlob = cNew ? clientCanvas.toDataURL('image/jpeg',0.7) : null;
                 const driverBlob = dNew ? driverCanvas.toDataURL('image/jpeg',0.7) : null;
                 // 只上傳本次實際重新簽名的圖片；不得重寫原有 URL。
-                const clientUrl = clientBlob ? await uploadSignatureToStorage(clientBlob,`${signingHotel}_${dept}_client_${Date.now()}`) : null;
-                const driverUrl = driverBlob ? await uploadSignatureToStorage(driverBlob,`${signingHotel}_driver_${Date.now()}`) : null;
+                const [clientUrl, driverUrl] = await Promise.all([
+                    clientBlob ? uploadSignatureToStorage(clientBlob,`${signingHotel}_${dept}_client_${Date.now()}`) : null,
+                    driverBlob ? uploadSignatureToStorage(driverBlob,`${signingHotel}_driver_${Date.now()}`) : null,
+                ]);
                 const saveDept = async (targetDept, main) => {
-                    const written = canonicalFlowerWrite(signingHotel, targetDept);
                     const items = groupedData[targetDept]?.items.map(i=>({
                         ...i,
                         deptName:i.deptName,itemName:i.itemName,originalQty:i.originalQty,
@@ -1043,9 +1025,7 @@
                         const target = await resolveReceiptWrite(tx, signingDate, signingHotel, targetDept);
                         savedId = target.id;
                         const prior = target.prior || {};
-                        const needsBatch=(main||!!driverUrl)&&InventoryBatchState.key(written.batchHotel)!=='喜達絲'&&InventoryBatchState.usesReceiptLock(written.batchHotel,targetDept);
-                        const batchRef=needsBatch?doc(db,'inventory_batch_states',InventoryBatchState.key(written.batchHotel)):null;
-                        const batchSnapshot=needsBatch?await tx.get(batchRef):null;
+                        // 盤點下一批日期由雲端函式在簽名寫入後決定，這裡只存簽收單。
                         const update = {timestamp:getExactTimeString(),signatureSavedAt:Date.now()};
                         if (!target.existed) {
                             update.date = signingDate;
@@ -1062,10 +1042,7 @@
                             if (!prior.clientSig && items.length)
                                 update.items=mergeReceiptAfterDeletion({...prior,items:receiptTotalItems(prior.items || [],signingHotel)}, items);
                         }
-                        const patch=needsBatch?InventoryBatchState.signedPatch(batchSnapshot.exists()?batchSnapshot.data():{},
-                            {date:signingDate,id:target.id},Date.now()):null;
                         tx.set(target.ref, update, {merge:true});
-                        if(patch)tx.set(batchRef,patch,{merge:true});
                     });
                     return savedId;
                 };
