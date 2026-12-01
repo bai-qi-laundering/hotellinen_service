@@ -63,13 +63,20 @@
   return owner===normalize(department)||shared===expected?shared:expected;
  }
  function validate(state,date,targetForDay,department,primary,primaryTargetForDay){
-  if(!state?.latestSignedReceiptDate)throw Error('此飯店尚未建立已簽收批次，請由後台核對，現場暫停新增數量');
+  if(!state?.latestSignedReceiptDate)throw Error('此飯店尚未建立已結單批次，請由後台核對，現場暫停新增數量');
   const expected=department?departmentDate(state,department,primary,targetForDay,primaryTargetForDay):
    day(state.lockedDate)||nextDate(state.latestSignedReceiptDate,targetForDay);
-  if(day(date)!==expected)throw Error(`此飯店目前只能寫入 ${expected} 的單據，請返回重新開啟飯店`);
-  if(day(state.lockedDate)===expected||day(state.departmentLockedDates?.[normalize(department)])===expected)return null;
-  if(state.lockedDate)return {departmentLockedDates:{[normalize(department)]:expected},lockedAt:Date.now()};
-  return {lockedDate:expected,lockedDepartment:normalize(department),lockedAt:Date.now()};
+  const selected=day(date),last=day(state.latestSignedReceiptDate);
+  const ownLock=day(state.departmentLockedDates?.[normalize(department)]);
+  const sharedLock=day(state.lockedDate);
+  // With no lock, the schedule is only the default date. The operator chooses
+  // the actual new date, and the first saved quantity locks that choice.
+  const locked=!!ownLock||!!(sharedLock&&expected===sharedLock);
+  if(!selected||selected<=last||(locked&&selected!==expected))
+   throw Error(`此飯店目前只能寫入 ${expected} 的單據，請返回重新開啟飯店`);
+  if(locked)return null;
+  if(sharedLock)return {departmentLockedDates:{[normalize(department)]:selected},lockedAt:Date.now()};
+  return {lockedDate:selected,lockedDepartment:normalize(department),lockedAt:Date.now()};
  }
  const api={key,usesReceiptLock,scheduleDepartment,departmentDate,day,nextDate,signedPatch,autoClosePatch,validate};
  if(typeof module==='object'&&module.exports)module.exports=api;else root.InventoryBatchState=api;

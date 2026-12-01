@@ -218,7 +218,7 @@
     <script src="inventory-progress.js?v=20261123-after-pillowcase"></script>
     <script src="inventory-date-lock.js?v=20261122-record-completion"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="inventory-batch-state.js?v=20261201-auto-close"></script>
+    <script src="inventory-batch-state.js?v=20261201-select-date"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
     <script src="sendwash-core.js?v=20261119-nikko"></script>
     <script src="sendwash-verification.js?v=20261123-shared-batch"></script>
@@ -266,10 +266,10 @@
             const shared=InventoryBatchState.usesReceiptLock(currentBaseHotel,currentDept) ? activeBatchFor(currentBaseHotel) : null;
             const locked = !!shared?.lockedDate || (normalizeScheduleName(currentBaseHotel) === '喜達絲' && !!xidasiDateLock);
             picker.disabled = locked;
-            picker.title = shared ? (locked ? '第一筆數量已寫入，日期已鎖定；後台可更改。' : '尚未鎖定日期；其他日期可查看，儲存仍須符合簽收規則。') : locked ? '日期已固定；後台可更改。' : '';
+            picker.title = shared ? (locked ? '第一筆數量已寫入，日期已鎖定；後台可更改。' : '尚未鎖定日期；可以選擇單據日期，第一筆數量儲存後鎖定。') : locked ? '日期已固定；後台可更改。' : '';
             const hint = document.getElementById('inventoryDateLockHint');
             if (hint) {hint.hidden = !shared&&!locked;hint.textContent = shared
-                ? (locked?'🔒 批次日期 '+picker.value+'｜第一筆已儲存，日期已鎖定':'批次預設日期 '+getTargetDateStr(currentBaseHotel,document.getElementById('homeDatePicker').value,currentDept)+'｜尚未鎖定，首筆儲存後鎖定')
+                ? (locked?'🔒 批次日期 '+picker.value+'｜第一筆已儲存，日期已鎖定':'目前選擇單據日期 '+picker.value+'｜尚未鎖定，首筆儲存後鎖定')
                 : locked ? '🔒 固定單據日期 ' + xidasiDateLock : '';}
         }
 

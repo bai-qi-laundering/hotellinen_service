@@ -34,7 +34,7 @@ test('fixed delivery schedule can still choose a later valid day',()=>{
 });
 test('one signature advances once; the other signature on the same car does not unlock',()=>{
  const first=batch.signedPatch(null,{date:'2026-11-23',id:'receipt-A'},1);
- assert.deepEqual(plain(first),{latestSignedReceiptDate:'2026-11-23',latestSignedReceiptId:'receipt-A',lockedDate:'',lockedDepartment:'',departmentLockedDates:null,updatedAt:1});
+ assert.deepEqual(plain(first),{latestSignedReceiptDate:'2026-11-23',latestSignedReceiptId:'receipt-A',lockedDate:'',lockedDepartment:'',departmentLockedDates:null,latestCloseReason:'signature',updatedAt:1});
  assert.equal(batch.signedPatch({...first,lockedDate:'2026-11-24'},{date:'2026-11-23',id:'receipt-B'},2),null);
  assert.equal(batch.signedPatch(first,{date:'2026-11-22',id:'older'},2),null);
  assert.equal(batch.signedPatch({...first,lockedDate:'2026-11-24'},{date:'2026-11-24',id:'next'},3).lockedDate,'');
@@ -44,9 +44,22 @@ test('the first save locks; a stale device cannot write yesterday after another 
  const state={latestSignedReceiptDate:'2026-11-22',lockedDate:''};
  assert.equal(batch.validate(state,'2026-11-23',target).lockedDate,'2026-11-23');
  assert.equal(batch.validate({...state,lockedDate:'2026-11-23'},'2026-11-23',target),null);
- assert.throws(()=>batch.validate({...state,latestSignedReceiptDate:'2026-11-23'},'2026-11-23',target),/目前只能寫入 2026-11-24/);
+ const signed={...state,...batch.signedPatch({...state,lockedDate:'2026-11-23'},{date:'2026-11-23',id:'next'},2)};
+  assert.throws(()=>batch.validate(signed,'2026-11-23',target),/目前只能寫入 2026-11-24/);
  assert.throws(()=>batch.validate(null,'2026-11-23',target),/尚未建立已簽收批次/);
 });
+test('自動結單解鎖後能選 12/2，第一筆才固定所選日期',()=>{
+ const state={latestSignedReceiptDate:'2026-11-27',latestCloseReason:'automatic',lockedDate:''};
+ const proposed=day=>day==='2026-11-27'?'2026-11-28':'2026-11-29';
+ assert.equal(batch.nextDate('2026-11-27',proposed),'2026-11-28');
+ const choice=batch.validate(state,'2026-12-02',proposed,'餐廳','餐廳',proposed);
+ assert.equal(choice.lockedDate,'2026-12-02');
+ assert.equal(choice.lockedDepartment,'餐廳');
+ assert.equal(batch.validate({...state,...choice},'2026-12-02',proposed,'餐廳','餐廳',proposed),null);
+ assert.throws(()=>batch.validate({...state,...choice},'2026-12-03',proposed,'餐廳','餐廳',proposed),/目前只能寫入 2026-12-02/);
+ assert.throws(()=>batch.validate(state,'2026-11-27',proposed,'餐廳','餐廳',proposed),/目前只能寫入 2026-11-28/);
+});
+
 test('receipt and all inventory save routes use the shared state',()=>{
  const sign=fs.readFileSync('logistics.html','utf8'),inventory=fs.readFileSync('index.html','utf8'),sendwash=fs.readFileSync('sendwash-verification.js','utf8');
  assert.match(sign,/const batchSnapshot=needsBatch\?await tx\.get\(batchRef\)/);
