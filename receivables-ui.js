@@ -1,6 +1,6 @@
 import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manual-invoice';
 import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-issuer-sheet';
-import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261102-void';
+import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261202-website-invoice';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
 import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
@@ -78,7 +78,10 @@ function invoiceCellHtml(r,l,history,issueTitle){
   return '<span class="ledger-invoice-number" title="'+esc(r.invoice)+'">發票號碼 '+esc(lines.number)+'</span>'+(bits.length?'<small class="ledger-invoice-meta">'+esc(bits.join(' · '))+'</small>':'')+'<button data-void-invoice="'+esc(r.c.id)+'" type="button">登記已作廢</button>'+history;
  }
  const reason=lines.failure?'<small class="ledger-invoice-failure">'+esc(lines.failure)+'</small>':'';
- return '<button data-invoice="'+esc(r.c.id)+'" '+(l.pending||r.invoice!=='未開票'?'disabled':'')+' title="'+issueTitle+'">開立發票</button>'+reason+history;
+ const blocked=l.pending||r.invoice!=='未開票'?'disabled':'';
+ // 汎宇 API 不接受的日期（例如超過期限）要到汎宇網站自行開立，再回來登記號碼。
+ const website=r.config.invoiceMethod==='electronic'?'<button data-register-invoice="'+esc(r.c.id)+'" type="button" '+blocked+' title="已在汎宇網站自行開立：登記發票號碼，不會再向汎宇開立。">已在汎宇網站開立，登記號碼</button>':'';
+ return '<button data-invoice="'+esc(r.c.id)+'" '+blocked+' title="'+issueTitle+'">開立發票</button>'+website+reason+history;
 }
 function render(){
  if(!available)return;
@@ -106,6 +109,7 @@ function render(){
  return heading+'<tr data-case="'+esc(r.c.id)+'" class="'+(l.pending?'ledger-pending':'')+'"><td class="ledger-settlement">'+esc(settlementLabel(r.c))+'</td><td class="ledger-customer"><strong>'+esc(r.name)+'</strong><small>'+esc(title)+'</small></td><td>'+invoiceCell+'</td><td class="ledger-payment">'+esc(r.config.method==='transfer'?'匯款':r.config.method==='cheque'?'支票':'未設定')+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.afterRebate)+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.tax)+'</td><td class="ledger-money"><strong>'+amountText(l.amount)+'</strong></td><td>'+field('receivedDate','date')+'</td><td>'+field('receivedAmount','number')+'</td><td>'+field('dueDate','date')+'</td><td>'+field('chequeNumber')+'</td><td>'+field('bank')+'</td><td>'+field('branch')+'<button data-collection="'+esc(r.c.id)+'" '+disabled+'>儲存</button><button data-delete="'+esc(r.c.id)+'" type="button">刪除</button><small class="ledger-row-status" role="status"></small></td></tr>';
  }).join('')+'</tbody>'+footer+'</table></div>':'<p>此條件沒有紀錄。</p>';
  $('list').querySelectorAll('[data-invoice]').forEach(b=>b.onclick=()=>open(b.dataset.invoice,'invoice'));
+ $('list').querySelectorAll('[data-register-invoice]').forEach(b=>b.onclick=()=>open(b.dataset.registerInvoice,'registerInvoice'));
  $('list').querySelectorAll('[data-void-invoice]').forEach(b=>b.onclick=()=>open(b.dataset.voidInvoice,'voidInvoice'));
  $('list').querySelectorAll('[data-collection]').forEach(b=>b.onclick=()=>saveCollection(b));
  $('list').querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>deleteCase(b.dataset.delete));
@@ -206,7 +210,7 @@ async function open(id,type){
  selected=cases.find(c=>c.id===id);action=type;const l=ledger(selected);
  setSave('儲存');
  let details;
- if(type==='invoice'){
+ if(type==='invoice'||type==='registerInvoice'){
   try{clientSheetRows=await loadClientRows();}catch(error){$('message').textContent='客戶資料表沒有讀到，無法確認開票公司。請稍後再試。';return;}
   try{details=invoiceDetails(selected);}
   catch(error){$('message').textContent=error.message;return;}
@@ -215,6 +219,24 @@ async function open(id,type){
   $('title').textContent='登記已作廢的發票';$('error').textContent='';
   $('fields').innerHTML=`<p>${esc(selected.customerKey)} · 原發票：<strong>${esc(l.invoice?.number||selected.invoiceNumber)}</strong></p><p>已開立的發票不能改日期。汎宇不接受直接改日期，要先在汎宇網站作廢，再回來重開。此處只登記作廢結果，不會向汎宇送出作廢。</p><label>再次輸入原發票號碼<input name="number" required maxlength="10" placeholder="原發票號碼"></label><label>實際作廢日期<input name="date" type="date" required value="${today}"></label><label>作廢原因<input name="reason" required maxlength="300"></label><label><input name="confirmed" value="yes" type="checkbox" required> 我已完成這張實際發票的作廢</label><p>保留舊發票紀錄。若有新版帳單，完成後可回送件中心重寄，再登記新發票。</p>`;
   $('dialog').showModal();return;
+ }
+ if(type==='registerInvoice'){
+  if(details.method!=='electronic'){$('message').textContent='這家是手開發票，請按「開立發票」登記手寫號碼。';return;}
+  const profile=l.snapshot.profile||{};
+  const item=await invoiceItemPreview(selected.customerKey,l.snapshot);
+  const draft=selected.invoiceDraft?.version===l.version?'<p class="ledger-invoice-failure">⚠️ 這一版之前向汎宇開立時沒有確認結果。請先在汎宇網站查詢是否已經開出，已開出就登記那一張的號碼，不要再開一張。</p>':'';
+  $('title').textContent='登記汎宇網站開立的發票';$('error').textContent='';
+  $('fields').innerHTML=`<p>開票公司：<strong>${esc(details.issuer)}</strong> · 類型：<strong>電子發票</strong>（在汎宇網站自行開立）</p>
+   <p>請先到汎宇網站用下面的內容開立 B2B 電子發票，再回來登記號碼。這裡只記錄號碼，<strong>不會</strong>再向汎宇開立。</p>${draft}
+   <p>發票抬頭：<strong>${esc(profile.name||'')}</strong><br>統編：<strong>${esc(String(profile.taxId||'').replace(/\D/g,''))}</strong><br>品項：<strong>${esc(item.text||'')}</strong><br>
+   未稅：<strong>${amountText(l.snapshot.totals.afterRebate)}</strong> · 稅金：<strong>${amountText(l.snapshot.totals.tax)}</strong> · 含稅：<strong>${amountText(l.amount)}</strong></p>
+   <input name="method" type="hidden" value="electronic">
+   <label>發票號碼<input name="number" required maxlength="10" placeholder="例如 AB12345678" autocomplete="off"></label>
+   <label>汎宇網站上的發票日期<input name="date" type="date" required value="${today}" max="${today}"></label>
+   <label><input name="confirmed" value="yes" type="checkbox" required> 我已在汎宇網站開立這張發票，號碼、日期與金額都核對過</label>`;
+  setSave('登記發票號碼');
+  $('dialog').showModal();
+  return;
  }
  if(type==='invoice'&&details.method==='electronic'){
   const taxError=missingTaxIdMessage(l.snapshot?.profile);
@@ -262,8 +284,15 @@ $('form').onsubmit=async e=>{e.preventDefault();if(loading)return;loading=true;$
  }
  if(localOnly)throw Error('本機檢查模式不讀寫正式貨款資料。');
  if(action==='invoice')payload.method=invoiceDetails(selected).method;
+ if(action==='registerInvoice'){
+  if(invoiceDetails(selected).method!=='electronic')throw Error('這家是手開發票，請按「開立發票」登記。');
+  if(payload.confirmed!=='yes')throw Error('請先確認已在汎宇網站開立。');
+  if(payload.date>today)throw Error('發票日期不能晚於今天。');
+  payload.method='electronic';payload.source='website';
+ }
+ const ledgerAction=action==='registerInvoice'?'invoice':action;
  if(action==='voidInvoice')payload.latestVersion=selected.latestVersion;
- await fs.runTransaction(db,async tx=>{const ref=fs.doc(db,'statement_cases',selected.id),snap=await tx.get(ref);if(!snap.exists())throw Error('帳單不存在');const updated=applyLedger({id:selected.id,...snap.data()},l.version,action,payload,new Date().toISOString());tx.set(ref,updated);});
+ await fs.runTransaction(db,async tx=>{const ref=fs.doc(db,'statement_cases',selected.id),snap=await tx.get(ref);if(!snap.exists())throw Error('帳單不存在');const updated=applyLedger({id:selected.id,...snap.data()},l.version,ledgerAction,payload,new Date().toISOString());tx.set(ref,updated);});
  $('dialog').close();window.parent.postMessage({type:'baiqi-ledger-updated'},location.origin);await reload();
  }catch(err){$('error').textContent=callableMessage(err);if(action==='invoice'){try{await reload();}catch{/* 對話框仍留著失敗原因 */}}}finally{loading=false;$('save').disabled=electronicBlocked();}};
 $('einvoice-test').onclick=async()=>{

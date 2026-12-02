@@ -76,7 +76,7 @@ export function applyLedger(c,expected,action,payload,now) {
   if((out.invoiceHistory||[]).some(h=>String(h.number||'').toUpperCase()===number))throw Error('此發票號碼已有作廢紀錄，請使用重新開立的號碼。');
   if(out.invoiceRecord||out.invoiceStatus==='invoiced')throw Error('已有發票紀錄，請先核對原發票，不能重複登記或覆蓋。');
   if(!['manual','electronic'].includes(payload.method)||!/^\d{4}-\d{2}-\d{2}$/.test(payload.date))throw Error('請填寫發票類型與日期。');
-  out.invoiceRecord={number,method:payload.method,date:payload.date,amount:l.amount,version:l.version,at:now};out.invoiceNumber=number;out.invoiceDate=payload.date;out.invoiceFailure=null;out.invoiceStatus='invoiced';out.invoicedVersion=l.version;
+  out.invoiceRecord={number,method:payload.method,date:payload.date,amount:l.amount,version:l.version,at:now,...(payload.source==='website'?{source:'website'}:{})};out.invoiceNumber=number;out.invoiceDate=payload.date;out.invoiceFailure=null;out.invoiceStatus='invoiced';out.invoicedVersion=l.version;
  } else throw Error('不支援的操作');
  out.updatedAt=now;return out;
 }

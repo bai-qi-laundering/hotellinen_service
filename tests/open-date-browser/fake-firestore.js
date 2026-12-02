@@ -6,7 +6,7 @@ const merge = (a, b) => { const o = { ...(a || {}) }; for (const [k, v] of Objec
 const meta = { fromCache: false, hasPendingWrites: false };
 const docSnap = path => ({ id: path.split('/').pop(), ref: { type: 'doc', path, id: path.split('/').pop() }, exists: () => store.has(path), data: () => clone(store.get(path)), metadata: meta });
 const match = (q, path, data) => path.startsWith(q.col + '/') && path.split('/').length === 2 && q.wheres.every(w =>
-    w.op === '==' ? data[w.f] === w.v : w.op === 'in' ? w.v.includes(data[w.f]) : w.op === '>=' ? data[w.f] >= w.v : w.op === '<=' ? data[w.f] <= w.v : true);
+    w.op === '==' ? data[w.f] === w.v : w.op === 'in' ? w.v.includes(data[w.f]) : w.op === '>=' ? data[w.f] >= w.v : w.op === '<=' ? data[w.f] <= w.v : w.op === '<' ? data[w.f] < w.v : true);
 const querySnap = q => { const docs = [...store.entries()].filter(([p, d]) => match(q, p, d)).map(([p]) => docSnap(p)); return { docs, size: docs.length, empty: !docs.length, forEach: f => docs.forEach(f), metadata: meta, docChanges: () => docs.map(d => ({ type: 'added', doc: d })) }; };
 const emit = () => listeners.forEach(l => setTimeout(() => l.fire(), 0));
 function write(path, data, opts) { store.set(path, opts?.merge ? merge(store.get(path), data) : clone(data)); }

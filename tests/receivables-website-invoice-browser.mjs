@@ -1,0 +1,50 @@
+// 貨款登記：在汎宇網站自行開立的電子發票，回來登記號碼。node tests/receivables-website-invoice-browser.mjs
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { publishSnapshot, applySentRegistration } from '../statement-case.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..'), FAKES = path.join(HERE, 'open-date-browser');
+const types = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' };
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
+  fs.readFile(p, (e, b) => { if (e) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': types[path.extname(p)] || 'application/octet-stream' }); res.end(b); });
+}).listen(8733);
+const snapshot = { customerKey: '洲際', startDate: '2026-10-26', endDate: '2026-11-25', profile: { name: '遠洋投資(股)公司高雄分公司', taxId: '91097496' },
+  departments: [{ name: '房務', summary: [], records: [] }], totals: { afterRebate: 1000, tax: 50 } };
+let { doc } = await publishSnapshot(null, snapshot, '2026-11-25');
+doc = applySentRegistration(doc, 1, 'pdf', '2026-11-25');
+const seed = { 'statement_cases/case1': JSON.parse(JSON.stringify(doc)) };
+const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const browser = await chromium.launch(); const page = await browser.newPage();
+const errors = []; page.on('pageerror', e => errors.push(e.message));
+await page.addInitScript(s => { window.__seed = s; }, seed);
+const stub = body => r => r.fulfill({ contentType: 'text/javascript', body });
+await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js', stub(fs.readFileSync(FAKES + '/fake-firestore.js', 'utf8')));
+await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js', stub(fs.readFileSync(FAKES + '/fake-app.js', 'utf8')));
+await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js', stub('export const getAuth=()=>({});export class GoogleAuthProvider{setCustomParameters(){}};export const signInWithPopup=async()=>{throw Error("no auth in test")};'));
+await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js', stub('export const getFunctions=()=>({});export const httpsCallable=()=>async()=>{throw Error("API must not be called")};'));
+await page.route(/cdn\./, r => r.fulfill({ contentType: 'text/javascript', body: '' }));
+await page.route('https://script.google.com/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ clients: [['飯店名稱', '開票公司'], ['洲際', '']] }) }));
+page.on('dialog', d => d.accept());
+await page.goto('http://localhost:8733/receivables.html');
+await page.waitForSelector('[data-register-invoice]', { timeout: 15000 });
+check(await page.locator('[data-register-invoice]').count() === 1, 'electronic customer shows the website registration button');
+await page.click('[data-register-invoice]');
+await page.waitForSelector('dialog[open]');
+const text = await page.locator('dialog').innerText();
+check(text.includes('91097496') && text.includes('1,050') && text.includes('不會'), 'dialog shows buyer, tax id and amount to copy, and says it will not call the API');
+await page.fill('input[name=number]', 'ab12345678');
+await page.fill('input[name=date]', '2026-11-25');
+await page.check('input[name=confirmed]');
+await page.click('#ledger-save, dialog button[type=submit]');
+await page.waitForFunction(() => window.__fs.get('statement_cases/case1').invoiceStatus === 'invoiced', null, { timeout: 5000 }).catch(() => {});
+const saved = await page.evaluate(() => window.__fs.get('statement_cases/case1'));
+check(saved.invoiceRecord?.number === 'AB12345678' && saved.invoiceRecord?.method === 'electronic' && saved.invoiceRecord?.date === '2026-11-25' && saved.invoiceRecord?.source === 'website', 'invoice number registered as electronic from website: ' + JSON.stringify(saved.invoiceRecord));
+await page.waitForTimeout(300);
+check((await page.locator('.ledger-invoice-number').innerText()).includes('AB12345678'), 'row shows the registered number');
+check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 3)));
+await browser.close(); server.close();
