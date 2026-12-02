@@ -20,6 +20,8 @@
         const name = norm(hotel);
         if (name === '承億休閒' || name === '承億健身房') return '承億';
         if (name === '日航休閒' || name === '日航休閒中心') return '日航';
+        // 巨蛋一般不一定每天有，日期跟著巨蛋。
+        if (name === '巨蛋一般') return '巨蛋';
         return name;
     }
     // H2O、花季（含 A/C 館）的制服不受簽收批次鎖。

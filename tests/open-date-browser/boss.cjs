@@ -29,7 +29,7 @@ const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) proc
   await page.waitForFunction(() => typeof window.loadOpenDates === 'function', null, { timeout: 15000 });
   await page.evaluate(() => { document.getElementById('openDatesPanel').hidden = false; return loadOpenDates(); });
   const text = await page.evaluate(() => document.getElementById('openDatesOutput').innerText);
-  check(text.includes('驛館') && text.includes('2026-12-02') && text.includes('禾寓') && text.includes('未設定'), 'panel lists batches incl. unset hotel');
+  check(text.includes('驛館') && text.includes('2026-12-02') && text.includes('禾寓') && text.includes('未設定') && text.includes('盤點部門：驛館 房務'), 'panel lists batches incl. unset hotel');
   const idx = await page.evaluate(() => [...document.querySelectorAll('#openDatesOutput tbody tr')].findIndex(r => r.innerText.startsWith('驛館')));
   await page.evaluate(i => { document.getElementById('openDateInput' + i).value = '2026-12-03'; return changeOpenDate(i); }, idx);
   const st = await page.evaluate(() => ({ sum: window.__fs.get('inventory_config/open_dates').batches['驛館'], state: window.__fs.get('inventory_batch_states/驛館'),
