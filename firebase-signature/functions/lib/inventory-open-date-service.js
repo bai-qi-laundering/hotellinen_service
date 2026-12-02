@@ -41,11 +41,11 @@ export async function advanceBatch({ db, batch, receipt, schedules, now, reason 
     });
 }
 
-async function revertBatch({ db, batch, receipt, schedules, now }) {
+async function revertBatch({ db, batch, receipt, schedules, now, sourceId = batch.id }) {
     // 同一批同一天還有其他有效簽名（另一部門或另一方），批次不退回。
     const sameDay = await db.collection('logistics_records').where('date', '==', O.day(receipt.date)).get();
     const stillSigned = sameDay.docs.some(doc => doc.id !== receipt.id && O.signed(doc.data()) &&
-        batchOfReceipt(doc.data(), schedules)?.id === batch.id);
+        batchOfReceipt(doc.data(), schedules)?.id === sourceId);
     if (stillSigned) return { changed: false, batch: batch.id, reason: 'same-day-signature' };
     return db.runTransaction(async tx => {
         const snap = await tx.get(stateRef(db, batch.id));
@@ -71,8 +71,17 @@ export async function handleReceiptWrite({ db, id, before, after, now = Date.now
     const schedules = await loadSchedules(db, now);
     const batch = batchOfReceipt(receipt, schedules);
     if (!batch) return { changed: false, reason: 'exempt' };
-    if (change.type === 'signed') return advanceBatch({ db, batch, receipt, schedules, now, reason: 'signature' });
-    return revertBatch({ db, batch, receipt, schedules, now });
+    const linked = O.linkedBatches(batch, schedules);
+    if (change.type === 'signed') {
+        const result = await advanceBatch({ db, batch, receipt, schedules, now, reason: 'signature' });
+        if (linked.length) result.linked = await Promise.all(linked.map(other =>
+            advanceBatch({ db, batch: other, receipt, schedules, now, reason: 'signature' })));
+        return result;
+    }
+    const result = await revertBatch({ db, batch, receipt, schedules, now });
+    if (linked.length) result.linked = await Promise.all(linked.map(other =>
+        revertBatch({ db, batch: other, receipt, schedules, now, sourceId: batch.id })));
+    return result;
 }
 
 // 每天中午後：開放日期已滿兩天、物流單有品項卻沒人簽，視為結單並開下一批。
@@ -95,9 +104,13 @@ export async function runAutoClose({ db, now = Date.now(), logger = console }) {
             if (!found) continue;
             const batch = batchOfReceipt(found.data(), schedules);
             try {
-                const result = await advanceBatch({ db, batch, receipt: { ...found.data(), id: found.id }, schedules, now,
-                    reason: O.signed(found.data()) ? 'signature' : 'automatic' });
+                const receipt = { ...found.data(), id: found.id }, reason = O.signed(found.data()) ? 'signature' : 'automatic';
+                const result = await advanceBatch({ db, batch, receipt, schedules, now, reason });
                 if (result.changed) closed.push(result);
+                for (const other of O.linkedBatches(batch, schedules)) {
+                    const linked = await advanceBatch({ db, batch: other, receipt, schedules, now, reason });
+                    if (linked.changed) closed.push(linked);
+                }
             } catch (error) {
                 failures.push({ batch: id, error: error.message });
                 logger.error('inventory_auto_close_failed', { batch: id, error: error.message });

@@ -100,3 +100,19 @@ test('daily auto close advances only due batches that have an unsigned receipt w
     assert.equal(f.store.get('inventory_config/open_dates').batches['禾寓'].openDate, '2026-12-02');
     assert.equal(f.store.get('inventory_config/open_dates').batches['洲際'].openDate, '2026-12-01');
 });
+
+test('好六 signature also opens 好六 特處 on its own schedule, and removing it reverts both', async () => {
+    resetScheduleCache();
+    const rows = [{ hotel: '好六', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
+    const f = fakeDb({ 'inventory_config/master_template': { deliverySchedules: rows },
+        'inventory_batch_states/好六': { latestSignedReceiptDate: '2026-12-01', latestSignedReceiptId: 'p', openDate: '2026-12-02' },
+        'inventory_batch_states/好六__特處': { latestSignedReceiptDate: '2026-12-01', latestSignedReceiptId: 'p', openDate: '2026-12-02' } });
+    const receipt = { date: '2026-12-02', hotelKeyword: '好六', deptName: '房務', items: [1] };
+    const result = await handleReceiptWrite({ db: f.db, id: 'r', before: receipt, after: { ...receipt, clientSig: 'x' }, now: 1 });
+    // 好六 is a same-day hotel; 特處 delivers daily after receipt.
+    assert.equal(result.openDate, '2026-12-03');
+    assert.equal(f.store.get('inventory_config/open_dates').batches['好六__特處'].openDate, '2026-12-03');
+    await handleReceiptWrite({ db: f.db, id: 'r', before: { ...receipt, clientSig: 'x' }, after: null, now: 2 });
+    assert.equal(f.store.get('inventory_config/open_dates').batches['好六'].openDate, '2026-12-02');
+    assert.equal(f.store.get('inventory_config/open_dates').batches['好六__特處'].openDate, '2026-12-02');
+});

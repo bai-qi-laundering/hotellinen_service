@@ -32,6 +32,17 @@ test('H2O and 花季 uniforms are exempt; other uniforms are not', () => {
     assert.equal(O.batchFor('富野', '制服', schedules).id, '富野');
 });
 
+test('雅樂十刻 has no fixed delivery and is not locked; 好六 and 花季 特處 follow the hotel signature', () => {
+    assert.equal(O.batchFor('雅樂十刻', '房務', schedules), null);
+    const rows = [{ hotel: '好六', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
+        { hotel: '花季', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
+    assert.deepEqual(O.linkedBatches(O.batchFor('好六', '房務', rows), rows).map(b => b.id), ['好六__特處']);
+    assert.deepEqual(O.linkedBatches(O.batchFor('花季', '餐廳', rows), rows).map(b => b.id), ['花季__特處']);
+    assert.deepEqual(O.linkedBatches(O.batchFor('花季A館', '房務', rows), rows), []);
+    assert.deepEqual(O.linkedBatches(O.batchFor('驛館', '房務', schedules), schedules), []);
+    assert.equal(O.linkedTo(O.batchFor('好六', '特處', rows)), '好六');
+});
+
 test('receipts map back to the inventory batch, including 花季 buildings', () => {
     assert.deepEqual(O.receiptBase('花季', 'A館 房務'), { base: '花季A館', department: '房務' });
     const r = O.receiptBase('驛館', '法餐');

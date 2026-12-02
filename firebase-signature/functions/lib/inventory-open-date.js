@@ -25,8 +25,13 @@
         return name;
     }
     // H2O、花季（含 A/C 館）的制服不受簽收批次鎖。
+    // 沒有固定收送的飯店：開單日期不受限，現場自己選。
+    const FREE_DATE_HOTELS = ['雅樂十刻'];
+    // 自成一批的部門，但飯店本身被簽收時也一起開下一批（日期照部門自己的收送日）。
+    const LINKED_DEPARTMENTS = { 好六: ['特處'], 花季: ['特處'] };
     function usesReceiptLock(base, department) {
         const b = norm(key(base) || base);
+        if (FREE_DATE_HOTELS.includes(b)) return false;
         return !(/^制服部?$/.test(dept(department)) && (b === 'H2O' || /^花季(?:[AC]館)?$/.test(b)));
     }
     // 物流單的 hotelKeyword／deptName 換回盤點用的實體飯店與部門。
@@ -52,6 +57,15 @@
             department: own ? d : '',
             scheduleDepartment: own ? d : '房務',
         };
+    }
+
+    function linkedBatches(batch, schedules) {
+        if (!batch || batch.department) return [];
+        return (LINKED_DEPARTMENTS[batch.key] || []).map(d => batchFor(batch.key, d, schedules))
+            .filter(b => b && b.department && b.id !== batch.id);
+    }
+    function linkedTo(batch) {
+        return batch && batch.department && (LINKED_DEPARTMENTS[batch.key] || []).includes(batch.department) ? batch.key : '';
     }
 
     const day = value => {
@@ -190,7 +204,7 @@
     }
 
     const api = {
-        TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION,
+        TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION, FREE_DATE_HOTELS, LINKED_DEPARTMENTS, linkedBatches, linkedTo,
         dept, key, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
         targetDate, nextOpenDate, filled, signed, signatureChange, advancePatch, revertPatch,
         closeAt, autoCloseDue, closable, summaryEntry, checkWrite,

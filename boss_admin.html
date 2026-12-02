@@ -402,7 +402,7 @@
     </section>
     <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261202-dome"></script>
+    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261202-linked"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
@@ -3107,6 +3107,7 @@
                     <th class="p-2">飯店／批次</th><th class="p-2">開放日期</th><th class="p-2">上次簽收</th><th class="p-2">來源</th><th class="p-2">更改為</th></tr></thead><tbody>` +
                     openDateRows.map((row, index) => `<tr class="border-b ${row.entry?.needsReview ? 'bg-red-50' : ''}">
                         <td class="p-2 font-bold">${openDateEsc(row.batch.key)}${row.batch.department ? '｜' + openDateEsc(row.batch.department) : ''}
+                            ${InventoryOpenDate.linkedTo(row.batch) ? `<div class="text-xs font-bold text-indigo-600">簽收跟著 ${openDateEsc(InventoryOpenDate.linkedTo(row.batch))}，日期照自己的收送日</div>` : ''}
                             <div class="text-xs font-normal ${row.hotels.size ? 'text-gray-500' : 'text-gray-400'}">${row.hotels.size ? '盤點部門：' + [...row.hotels].map(openDateEsc).join('、') : '沒有盤點部門（只有物流單，可忽略）'}</div>
                             ${row.entry?.needsReview ? `<div class="text-red-700 text-sm font-bold">⚠️ ${openDateEsc(row.entry.needsReview)}</div>` : ''}</td>
                         <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || (row.hotels.size ? '未設定（現場不能開單）' : '未設定'))}</td>
