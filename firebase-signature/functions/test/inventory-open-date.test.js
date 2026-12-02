@@ -39,6 +39,12 @@ test('雅樂十刻 has no fixed delivery and is not locked; 好六 and 花季 �
     assert.deepEqual(O.linkedBatches(O.batchFor('好六', '房務', rows), rows).map(b => b.id), ['好六__特處']);
     assert.deepEqual(O.linkedBatches(O.batchFor('花季', '餐廳', rows), rows).map(b => b.id), ['花季__特處']);
     assert.deepEqual(O.linkedBatches(O.batchFor('花季A館', '房務', rows), rows), []);
+    const more = [...rows, { hotel: 'H2O', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
+        { hotel: '驛館', department: '特處', days: [0, 2, 4, 6], rule: '收件後的下一個收送日' },
+        { hotel: '捷中正', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
+    for (const hotel of ['H2O', '驛館', '捷中正'])
+        assert.deepEqual(O.linkedBatches(O.batchFor(hotel, '房務', more), more).map(b => b.id), [`${hotel}__特處`]);
+    // 驛館 法餐 keeps its own signature only.
     assert.deepEqual(O.linkedBatches(O.batchFor('驛館', '房務', schedules), schedules), []);
     assert.equal(O.linkedTo(O.batchFor('好六', '特處', rows)), '好六');
 });
