@@ -17,7 +17,9 @@ const snapshot = { customerKey: '洲際', startDate: '2026-10-26', endDate: '202
   departments: [{ name: '房務', summary: [], records: [] }], totals: { afterRebate: 1000, tax: 50 } };
 let { doc } = await publishSnapshot(null, snapshot, '2026-11-25');
 doc = applySentRegistration(doc, 1, 'pdf', '2026-11-25');
-const seed = { 'statement_cases/case1': JSON.parse(JSON.stringify(doc)) };
+let { doc: euro } = await publishSnapshot(null, { ...snapshot, customerKey: '歐遊', startDate: '2026-11-01', endDate: '2026-11-30', profile: { name: '歐遊國際(股)公司高雄分公司', taxId: '28903562' } }, '2026-12-01');
+euro = applySentRegistration(euro, 1, 'pdf', '2026-12-01');
+const seed = { 'statement_cases/case1': JSON.parse(JSON.stringify(doc)), 'statement_cases/case2': JSON.parse(JSON.stringify(euro)) };
 const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 const browser = await chromium.launch(); const page = await browser.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -32,8 +34,11 @@ await page.route('https://script.google.com/**', r => r.fulfill({ contentType: '
 page.on('dialog', d => d.accept());
 await page.goto('http://localhost:8733/receivables.html');
 await page.waitForSelector('[data-register-invoice]', { timeout: 15000 });
-check(await page.locator('[data-register-invoice]').count() === 1, 'electronic customer shows the website registration button');
-await page.click('[data-register-invoice]');
+check(await page.locator('[data-register-invoice]').count() === 2, 'electronic customer shows the website registration button');
+const label = name => page.evaluate(n => [...document.querySelectorAll('tr[data-case]')].find(r => r.innerText.includes(n))?.querySelector('.ledger-settlement')?.innerText, name);
+check(await label('歐遊') === '1號', '歐遊 (11/1～11/30) shows 1號, not 月底: ' + await label('歐遊'));
+check(await label('洲際') === '25號', '洲際 still shows 25號');
+await page.click('tr[data-case="case1"] [data-register-invoice]');
 await page.waitForSelector('dialog[open]');
 const text = await page.locator('dialog').innerText();
 check(text.includes('91097496') && text.includes('1,050') && text.includes('不會'), 'dialog shows buyer, tax id and amount to copy, and says it will not call the API');
@@ -45,6 +50,6 @@ await page.waitForFunction(() => window.__fs.get('statement_cases/case1').invoic
 const saved = await page.evaluate(() => window.__fs.get('statement_cases/case1'));
 check(saved.invoiceRecord?.number === 'AB12345678' && saved.invoiceRecord?.method === 'electronic' && saved.invoiceRecord?.date === '2026-11-25' && saved.invoiceRecord?.source === 'website', 'invoice number registered as electronic from website: ' + JSON.stringify(saved.invoiceRecord));
 await page.waitForTimeout(300);
-check((await page.locator('.ledger-invoice-number').innerText()).includes('AB12345678'), 'row shows the registered number');
+check((await page.locator('tr[data-case="case1"] .ledger-invoice-number').innerText()).includes('AB12345678'), 'row shows the registered number');
 check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 3)));
 await browser.close(); server.close();

@@ -6,6 +6,7 @@ import {createFirestoreRepository,createLocalRepository} from './statement-store
 import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
 import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
 import {ledgerInvoiceLines} from './firebase-signature/functions/lib/einvoice-failure.js?v=20261128-invoice-date';
+import {pinnedBillingGroup} from './firebase-signature/functions/lib/auto-close.js?v=20261202-first-day';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js';
@@ -52,6 +53,11 @@ const $=id=>document.getElementById('ledger-'+id);
 async function timeout(p){let t;try{return await Promise.race([p,new Promise((_,r)=>t=setTimeout(()=>r(Error('雲端讀取逾時，請重試。')),20000))]);}finally{clearTimeout(t);}}
 const amountText=n=>Number(n||0).toLocaleString('zh-TW',{maximumFractionDigits:2});
 function settlementLabel(c){
+ // 1號結帳的區間也是到月底，不能只看結束日：先看產生時記錄的組別，再看固定名單（歐遊、捷中正 1 號）。
+ const group=c.autoGeneration?.billingGroup||pinnedBillingGroup(c.customerKey);
+ if(group==='1st')return '1號';
+ if(group==='25th')return '25號';
+ if(group==='month')return '月底';
  const day=Number(String(c.endDate||'').slice(-2));
  if(normalizeName(c.customerKey)===normalizeName('鉑麗'))return '月底';
  const last=new Date(Date.UTC(Number(c.endDate.slice(0,4)),Number(c.endDate.slice(5,7)),0)).getUTCDate();
