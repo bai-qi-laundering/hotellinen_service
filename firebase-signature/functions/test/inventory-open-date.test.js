@@ -19,6 +19,8 @@ test('one batch per physical hotel; listed non-room departments are their own ba
     assert.equal(O.batchFor('承億休閒', '房務', schedules).id, '承億');
     assert.equal(O.batchFor('日航休閒中心', '房務', schedules).id, '日航');
     assert.equal(O.batchFor('巨蛋一般', '一般處理', schedules).id, '巨蛋');
+    assert.equal(O.batchFor('富野汽旅', '房務', schedules).id, '富野');
+    assert.equal(O.batchFor(O.receiptBase('富野汽旅', '房務').base, O.receiptBase('富野汽旅', '房務').department, schedules).id, '富野');
     assert.equal(O.batchFor(O.receiptBase('巨蛋一般', '一般處理').base, '一般處理', schedules).id, '巨蛋');
     assert.equal(O.batchFor('花季A館', '房務', schedules).id, '花季A館');
     assert.equal(O.batchFor('花季C館', '房務', schedules).id, '花季C館');
