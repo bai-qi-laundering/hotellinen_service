@@ -106,7 +106,8 @@
         import { FALLBACK_HOTELS, SPECIAL_MOCK_KEY, REWORK_REASONS } from './special-config.js?v=20261027-special';
         import { shipDateLabel } from './special-shipdate.js?v=20261027-special';
         import { partitionOfficeSheets, groupOfficeHistory } from './special-office-view.js?v=20261201-office-history';
-        import { signItem, reworkItem, sendSheet, updateOfficeName, foldCards, spreadCards, washSlips, officeSheets, searchableOfficeSheets, officeOutstanding, officeQtyFlags, foldedHandedQty, reworkBadge, reworkNote, signedMark, signPoolQty, signWashBatch, signSpreadItem, returnToWash, itemTrail, normalizeInFlight, departmentReadPlan, demoDepartmentDocs, newSpecialId } from './special-flow.js?v=20261127-rework-wash';
+        import { signItem, reworkItem, sendSheet, updateOfficeName, foldCards, spreadCards, washSlips, officeSheets, searchableOfficeSheets, officeOutstanding, officeQtyFlags, foldedHandedQty, reworkBadge, reworkNote, signedMark, signPoolQty, signWashBatch, signSpreadItem, returnToWash, itemTrail, normalizeInFlight, departmentReadPlan, demoDepartmentDocs, newSpecialId } from './special-flow.js?v=20261204-special-open';
+        import { liveStatusGroups } from './special-status.js?v=20261204-special-open';
         import { inventoryCatalog, buildInventoryWrites, mergeOfficeInventoryRecord } from './special-inventory.js?v=20261126-partial-office';
         import { taipeiParts, taipeiToday, formatTaipeiStamp, formatMd } from './special-time.js?v=20261027-inventory';
 
@@ -986,9 +987,10 @@
             const plans=[];
             document.getElementById('cardScroller').textContent='查詢中…';
             document.getElementById('sheetList').textContent='查詢中…';
-            if(plan.statuses.length===1) plans.push(api.query(api.collection(db,'special_items'),api.where('status','==',plan.statuses[0])));
-            else if(plan.statuses.length) plans.push(api.query(api.collection(db,'special_items'),api.where('status','in',plan.statuses)));
-            if(plan.upstream?.length) plans.push(api.query(api.collection(db,'special_items'),api.where('status','in',plan.upstream)));
+            for (const statuses of liveStatusGroups(plan)) {
+                if (statuses.length === 1) plans.push(api.query(api.collection(db,'special_items'),api.where('status','==',statuses[0])));
+                else plans.push(api.query(api.collection(db,'special_items'),api.where('status','in',statuses)));
+            }
             if(plan.discrepancy) plans.push(api.query(api.collection(db,'special_items'),api.where('discrepancyOpen','==',true)));
             if(plan.sentByShipDate){
                 const start=document.getElementById('sentStart').value,end=document.getElementById('sentEnd').value;
