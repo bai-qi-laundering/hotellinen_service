@@ -3,14 +3,25 @@
 import { displayItemName } from './special-parser.js';
 import { computeShipDate } from './special-shipdate.js';
 import { formatMd, formatTaipeiStamp, taipeiParts } from './special-time.js';
+import {
+    WASH_STATUS,
+    SPREAD_STATUS,
+    FOLD_STATUS,
+    REWORK_STATUS,
+    SIGNED_STATUS,
+    SENT_STATUS,
+    QTY_HOLD_STATUS,
+} from './special-status.js';
 
-export const WASH_STATUS = '待洗滌';
-export const SPREAD_STATUS = '待撐開';
-export const FOLD_STATUS = '待摺疊';
-export const REWORK_STATUS = '重工中';
-export const SIGNED_STATUS = '已簽名';
-export const SENT_STATUS = '已送出';
-export const QTY_HOLD_STATUS = '數量不符';
+export {
+    WASH_STATUS,
+    SPREAD_STATUS,
+    FOLD_STATUS,
+    REWORK_STATUS,
+    SIGNED_STATUS,
+    SENT_STATUS,
+    QTY_HOLD_STATUS,
+};
 
 // 床單、被套、枕套 go through 撐開. 枕頭、床包、浴巾 do not.
 export function needsSpread(item) {
@@ -73,6 +84,7 @@ export function normalizeInFlight(doc) {
     };
 }
 
+// Queues below are the in-progress list in special-status.js. 已送出 is not one of them.
 export function departmentReadPlan(dept) {
     if (dept === 'wash') return { statuses: [WASH_STATUS], discrepancy: false, sentByShipDate: false };
     if (dept === 'spread') return { statuses: [SPREAD_STATUS], discrepancy: false, sentByShipDate: false };

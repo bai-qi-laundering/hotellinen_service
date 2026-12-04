@@ -20,6 +20,7 @@
         .table-blue tr.main-row:nth-child(even) { background-color: #f8f9fc; }
         .table-blue tr.main-row:nth-child(odd) { background-color: #ffffff; }
         .table-blue tr.main-row:hover td { background-color: #edf2ff; }
+        .table-blue tr.sp-section-row td { background: #fffbeb; color: #78350f; font-weight: 900; border-bottom: 1px solid #fcd34d; }
 
         .table-green th { background-color: #059669; color: white; padding: 12px 16px; font-weight: 500; font-size: 15px; position: sticky; top: 0; z-index: 40; white-space: nowrap; }
         .table-green tr.main-row { transition: background-color 0.2s; cursor: pointer; }
@@ -337,6 +338,9 @@
                     <input type="date" id="spEndDate" class="bg-transparent outline-none w-[110px] cursor-pointer">
                 </div>
                 <span class="text-gray-500 font-medium text-sm">共 <span id="spRecordCount" class="font-bold text-blue-600">0</span> 筆</span>
+                <span id="spInProgressCount" class="text-amber-800 font-black text-sm"></span>
+                <p class="basis-full text-xs text-amber-900 font-bold">進行中（未送出、未刪除）不受收件日限制，列在「進行中（不限日期）」。已送出仍只看上面的收件日。</p>
+                <p class="basis-full text-xs text-gray-500">飯店選「含 …」會連同名稱前綴相同的分店（巨蛋含巨蛋一般，其他飯店一樣）。「只看」只留那一個名稱。這只篩這頁，盤點寫入仍把同名前綴的客戶分開。</p>
             </div>
             <div class="flex-1 overflow-auto bg-white relative">
                 <table class="modern-table table-blue min-w-[1400px]">
@@ -411,7 +415,9 @@
         import { receiptPatch } from './receipt-quantity-sync.js?v=20261126-finance';
         import { isRestaurant, outletKey, restaurantInventoryRows, correctedOutletGroups, outletCorrectionPatch } from './outlet-corrections.js?v=20261112';
         import { formatMd, formatTaipeiStamp } from './special-time.js?v=20261027-special';
-        import { reworkHistoryText, deleteItem } from './special-flow.js?v=20261027-resign';
+        import { reworkHistoryText, deleteItem } from './special-flow.js?v=20261204-special-open';
+        import { SPECIAL_IN_PROGRESS_STATUSES } from './special-status.js?v=20261204-special-open';
+        import { mergeSpecialDocs, partitionSpecialRows, specialHotelChoices, specialItemChoices, normalizeSpecialItem, receivedInRange, isSpecialInProgress, specialHotelMatches } from './special-admin-filter.js?v=20261204-special-open';
         import { parseRouteSheet, parseScheduleSheet, planDriverWritebacks, commitDriverWritebacks, driverChoicePatch, driverWritebackFields, copiedDriverFields, storedDriverSource, driverStatusLabels, isDriverPerformanceExcluded, RESTORE_SCHEDULE_CHOICE, MANUAL_UNASSIGNED_CHOICE } from './driver-attribution.js?v=20261113-unsigned-lock';
 
         const firebaseConfig = {
@@ -2893,13 +2899,50 @@
             try { return formatTaipeiStamp(value); }
             catch { return String(value); }
         }
-        function fillSpecialSelect(select, values, placeholder) {
-            const current = select.value;
-            const options = [`<option value="">${placeholder}</option>`].concat(
-                [...values].filter(Boolean).sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')).map(value => `<option value="${specialEsc(value)}">${specialEsc(value)}</option>`)
-            );
-            select.innerHTML = options.join('');
-            if ([...select.options].some(option => option.value === current)) select.value = current;
+        function renderSpecialChoices(select, choices, placeholder, equivalent) {
+            if (!select) return;
+            const previous = select.value;
+            const parts = [`<option value="">${specialEsc(placeholder)}</option>`];
+            let open = null;
+            const closeGroup = () => {
+                if (!open) return;
+                parts.push('</optgroup>');
+                open = null;
+            };
+            for (const choice of choices) {
+                const group = choice.group || '';
+                if (group !== (open || '')) {
+                    closeGroup();
+                    if (group) {
+                        parts.push(`<optgroup label="${specialEsc(group)}">`);
+                        open = group;
+                    }
+                }
+                parts.push(`<option value="${specialEsc(choice.value)}">${specialEsc(choice.label)}</option>`);
+            }
+            closeGroup();
+            select.innerHTML = parts.join('');
+            const options = [...select.options];
+            const exact = options.find(option => option.value === previous);
+            const match = exact || (previous && equivalent ? options.find(option => option.value && equivalent(option.value, previous)) : null);
+            if (match) select.value = match.value;
+        }
+        function specialRowHtml(row) {
+            let fold = '<span class="text-xs text-gray-400 font-bold">未簽名</span>';
+            if (row.foldSignature) {
+                const index = window.specialSigs.push(row.foldSignature) - 1;
+                fold = `<div class="sig-container"><img src="${specialEsc(row.foldSignature)}" alt="摺疊簽名" class="sig-img" onclick="showSpecialSig(event, window.specialSigs[${index}])"></div><div class="text-xs text-gray-500 font-bold mt-1">${specialEsc(specialStamp(row.foldSignedAt))}</div>`;
+            }
+            let office = '<span class="text-xs text-gray-400 font-bold">未送出</span>';
+            if (row.officeSignature) {
+                const index = window.specialSigs.push(row.officeSignature) - 1;
+                office = `<div class="sig-container"><img src="${specialEsc(row.officeSignature)}" alt="辦公室簽名" class="sig-img" onclick="showSpecialSig(event, window.specialSigs[${index}])"></div><div class="text-xs text-gray-500 font-bold mt-1">${specialEsc(specialStamp(row.sentAt))}</div>`;
+            }
+            const rework = specialEsc(reworkHistoryText(row)).replaceAll('\n', '<br>');
+            const ship = row.shipDate ? `${specialEsc(formatMd(row.shipDate))}<div class="text-xs text-gray-500 font-bold mt-1">${specialEsc(row.shipRule || '')}</div>` : '';
+            const officeName = row.officeName && row.officeName !== row.item ? `<div class="text-xs text-gray-500">出貨名 ${specialEsc(row.officeName)}</div>` : '';
+            const round = row.status === '重工中' && row.round ? `・第${row.round}輪` : '';
+            return `<tr class="main-row"><td>${specialEsc(row.receivedDate || '')}</td><td class="font-bold">${specialEsc(row.hotel || '')}</td><td>${specialEsc(row.item || '')}${officeName}</td><td class="text-center font-black">${specialEsc(row.qty ?? '')}</td><td>${specialEsc(specialStamp(row.createdAt))}</td><td>${fold}</td><td class="text-xs leading-5">${rework || '<span class="text-gray-400">無</span>'}</td><td>${ship}</td><td>${office}</td><td class="font-bold">${specialEsc((row.status || '') + round)}</td><td><button type="button" class="bg-white text-red-700 border-2 border-red-600 font-black rounded-xl px-4 py-3 text-base whitespace-nowrap" data-testid="sp-delete" data-id="${specialEsc(row.id)}" onclick="askSpecialDelete(this.dataset.id)">刪除</button></td></tr>`;
         }
         function applySpecialFilters() {
             const startEl = document.getElementById('spStartDate');
@@ -2907,40 +2950,32 @@
             if (!startEl || !body) return;
             const start = startEl.value;
             const end = document.getElementById('spEndDate').value;
-            const live = specialRows.filter(row => !row.deleted);
-            const inRange = live.filter(row => (!start || (row.receivedDate || '') >= start) && (!end || (row.receivedDate || '') <= end));
-            fillSpecialSelect(document.getElementById('fltSpHotel'), new Set([...masterData.map(row=>row.baseName).filter(Boolean), ...inRange.map(row => row.hotel)]), '飯店 ▾');
-            const hotel = document.getElementById('fltSpHotel').value;
-            const hotelRows = inRange.filter(row => !hotel || row.hotel === hotel);
-            fillSpecialSelect(document.getElementById('fltSpItem'), new Set(hotelRows.map(row => row.item)), '品項 ▾');
-            const item = document.getElementById('fltSpItem').value;
-            const shown = hotelRows.filter(row => !item || row.item === item)
-                .slice()
-                .sort((a, b) => String(b.receivedDate || '').localeCompare(String(a.receivedDate || '')) || String(a.hotel || '').localeCompare(String(b.hotel || ''), 'zh-Hant'));
+            const live = specialRows.filter(row => row && !row.deleted);
+            const names = [...masterData.map(row => row.baseName), ...live.map(row => row.hotel)];
+            const hotelSelect = document.getElementById('fltSpHotel');
+            renderSpecialChoices(hotelSelect, specialHotelChoices(names), '飯店 ▾');
+            const hotel = hotelSelect ? hotelSelect.value : '';
+            const pool = live.filter(row => specialHotelMatches(row.hotel, hotel) && (receivedInRange(row, start, end) || isSpecialInProgress(row)));
+            const itemSelect = document.getElementById('fltSpItem');
+            renderSpecialChoices(itemSelect, specialItemChoices(pool), '品項 ▾', (left, right) => normalizeSpecialItem(left) === normalizeSpecialItem(right) && normalizeSpecialItem(left) !== '');
+            const item = itemSelect ? itemSelect.value : '';
+            const { outside, inside } = partitionSpecialRows(live, { start, end, hotel, item });
             const count = document.getElementById('spRecordCount');
-            if (count) count.textContent = String(shown.length);
-            if (!shown.length) {
+            if (count) count.textContent = String(outside.length + inside.length);
+            const progress = document.getElementById('spInProgressCount');
+            if (progress) progress.textContent = outside.length ? `其中 ${outside.length} 筆進行中，收件日不在這個區間` : '';
+            if (!outside.length && !inside.length) {
                 body.innerHTML = '<tr class="main-row"><td colspan="11" class="py-16 text-center text-gray-500 font-medium">這個區間沒有特處資料</td></tr>';
                 return;
             }
             window.specialSigs = [];
-            body.innerHTML = shown.map(row => {
-                let fold = '<span class="text-xs text-gray-400 font-bold">未簽名</span>';
-                if (row.foldSignature) {
-                    const index = window.specialSigs.push(row.foldSignature) - 1;
-                    fold = `<div class="sig-container"><img src="${specialEsc(row.foldSignature)}" alt="摺疊簽名" class="sig-img" onclick="showSpecialSig(event, window.specialSigs[${index}])"></div><div class="text-xs text-gray-500 font-bold mt-1">${specialEsc(specialStamp(row.foldSignedAt))}</div>`;
-                }
-                let office = '<span class="text-xs text-gray-400 font-bold">未送出</span>';
-                if (row.officeSignature) {
-                    const index = window.specialSigs.push(row.officeSignature) - 1;
-                    office = `<div class="sig-container"><img src="${specialEsc(row.officeSignature)}" alt="辦公室簽名" class="sig-img" onclick="showSpecialSig(event, window.specialSigs[${index}])"></div><div class="text-xs text-gray-500 font-bold mt-1">${specialEsc(specialStamp(row.sentAt))}</div>`;
-                }
-                const rework = specialEsc(reworkHistoryText(row)).replaceAll('\n', '<br>');
-                const ship = row.shipDate ? `${specialEsc(formatMd(row.shipDate))}<div class="text-xs text-gray-500 font-bold mt-1">${specialEsc(row.shipRule || '')}</div>` : '';
-                const officeName = row.officeName && row.officeName !== row.item ? `<div class="text-xs text-gray-500">出貨名 ${specialEsc(row.officeName)}</div>` : '';
-                const round = row.status === '重工中' && row.round ? `・第${row.round}輪` : '';
-                return `<tr class="main-row"><td>${specialEsc(row.receivedDate || '')}</td><td class="font-bold">${specialEsc(row.hotel || '')}</td><td>${specialEsc(row.item || '')}${officeName}</td><td class="text-center font-black">${specialEsc(row.qty ?? '')}</td><td>${specialEsc(specialStamp(row.createdAt))}</td><td>${fold}</td><td class="text-xs leading-5">${rework || '<span class="text-gray-400">無</span>'}</td><td>${ship}</td><td>${office}</td><td class="font-bold">${specialEsc((row.status || '') + round)}</td><td><button type="button" class="bg-white text-red-700 border-2 border-red-600 font-black rounded-xl px-4 py-3 text-base whitespace-nowrap" data-testid="sp-delete" data-id="${specialEsc(row.id)}" onclick="askSpecialDelete(this.dataset.id)">刪除</button></td></tr>`;
-            }).join('');
+            const section = (rows, title) => {
+                if (!rows.length) return '';
+                const marker = title.startsWith('進行中') ? 'sp-in-progress-section' : 'sp-range-section';
+                const head = title ? `<tr class="sp-section-row" data-testid="${marker}"><td colspan="11">${specialEsc(title)} · ${rows.length} 筆</td></tr>` : '';
+                return head + rows.map(specialRowHtml).join('');
+            };
+            body.innerHTML = section(outside, '進行中（不限日期）') + section(inside, outside.length ? '收件日區間' : '');
         }
         window.applySpecialFilters = applySpecialFilters;
         window.showSpecialSig = function(event, src) {
@@ -3049,20 +3084,29 @@
                     specialRows = JSON.parse(localStorage.getItem('baiqi_special_items_mock_v1') || '[]');
                 } else {
                     await ensureMasterData();
-                    // Read the selected date range once; both dropdowns filter these rows locally.
-                    // A hotel-specific Firestore query can miss legacy names and reset the item list.
-                    const snapshots = await readAdminPeriod('special_items', document.getElementById('spStartDate').value, document.getElementById('spEndDate').value, '', 'receivedDate');
-                    const snap = {docs: [...new Map(snapshots.flatMap(s => s.docs).map(d => [d.id,d])).values()]};
-                    if(request!==specialReadSequence)return;
-                    specialRows = snap.docs.map(row => ({ id: row.id, history: [], ...row.data() }));
+                    // Date range for sent rows, plus every in-progress status with no date limit.
+                    // A deleted row can still carry an in-progress status; it is dropped while filtering.
+                    // Hotel and item dropdowns filter this merged set locally and do not read again.
+                    const [snapshots, activeSnap] = await Promise.all([
+                        readAdminPeriod('special_items', document.getElementById('spStartDate').value, document.getElementById('spEndDate').value, '', 'receivedDate'),
+                        adminReadTimeout(getDocsFromServer(query(collection(db, 'special_items'), where('status', 'in', [...SPECIAL_IN_PROGRESS_STATUSES]))), '特處進行中'),
+                    ]);
+                    if (request !== specialReadSequence) return;
+                    const toRows = docs => docs.map(row => ({ id: row.id, history: [], ...row.data() }));
+                    specialRows = mergeSpecialDocs([
+                        toRows(snapshots.flatMap(snapshot => snapshot.docs)),
+                        toRows(activeSnap.docs),
+                    ]);
                 }
+                if (request !== specialReadSequence) return;
                 applySpecialFilters();
             } catch (error) {
+                if (request !== specialReadSequence) return;
                 console.error(error);
                 const denied = (error && error.code) === 'permission-denied' || /permission-denied|insufficient permissions|PERMISSION_DENIED/i.test(String(error && error.message || ''));
                 body.innerHTML = `<tr class="main-row"><td colspan="11" class="py-16 text-center text-red-600 font-bold">${specialEsc(denied ? '沒有讀取權限。請在 Firebase 規則允許 special_items 讀取。' : '載入失敗：' + (error.message || error))}</td></tr>`;
             } finally {
-                if (button) button.disabled = false;
+                if (button && request === specialReadSequence) button.disabled = false;
             }
         };
 
