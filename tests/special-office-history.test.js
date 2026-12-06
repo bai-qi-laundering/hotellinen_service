@@ -81,11 +81,18 @@ test('office items can open the same return-wash block; shipped cards and other 
     assert.equal(cards.includes('open-office-return'), false);
 
     const actions = page.slice(page.indexOf('function paintActions('), page.indexOf('function openItem('));
-    assert.match(actions, /doc\.status === '待摺疊' \|\| doc\.status === '重工中'/);
+    assert.match(actions, /doc\.status === '待摺疊' \|\| doc\.status === '重工中' \|\| doc\.status === '已簽名'/);
+    assert.match(actions, /returnWashBlock\(doc, '退回洗滌'\)/);
+    assert.equal(actions.includes('confirm-rework'), false);
+    assert.equal(actions.includes('退回洗滌重工'), false);
     assert.equal(actions.includes('open-office-return'), false);
 
+    const spread = page.slice(page.indexOf('function paintSpread('), page.indexOf('function paintWash('));
+    assert.match(spread, /\$\{returnWashBlock\(doc\)\}/);
+    assert.equal(spread.includes('confirm-rework'), false);
+
     const officeReturn = page.slice(page.indexOf('function paintOfficeReturn('), page.indexOf('function showItemSaved('));
-    assert.match(officeReturn, /returnWashBlock\(doc\)/);
+    assert.match(officeReturn, /returnWashBlock\(doc, '退回洗滌'\)/);
     assert.match(officeReturn, /id="foldCanvas"/);
     assert.match(officeReturn, /doc\.status !== '已簽名'/);
     assert.equal(officeReturn.includes('<img'), false);
@@ -94,4 +101,7 @@ test('office items can open the same return-wash block; shipped cards and other 
     assert.match(confirm, /if \(!foldPad\?\.hasInk\(\)\) return toast\('請先簽名'\)/);
     assert.match(confirm, /returnToWash\(/);
     assert.match(confirm, /reason: chosenReason\(\)/);
+    assert.equal(page.includes('data-action="confirm-rework"'), false);
+    assert.equal(page.includes('退回洗滌重工，暫不出貨'), false);
+    assert.match(page, /label = '簽名並退回洗滌'/);
 });
