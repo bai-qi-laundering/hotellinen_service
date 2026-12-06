@@ -217,7 +217,7 @@
     <script src="inventory-hotel.js?v=20261110-pin-hotel"></script>
     <script src="inventory-progress.js?v=20261123-after-pillowcase"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261206-hide-empty-batches"></script>
+    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261206-catchup"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
     <script src="sendwash-core.js?v=20261119-nikko"></script>
     <script src="sendwash-verification.js?v=20261123-shared-batch"></script>
@@ -269,6 +269,19 @@
             else if (expired) hint.textContent = '此日期已過期，請聯絡老闆';
             else if (open.entry?.openDate) hint.textContent = '🔒 單據日期 ' + open.entry.openDate + '｜上一批簽收後自動開放，現場不能更改';
             else hint.textContent = '⚠️ 此飯店尚未設定開放單據日期，請老闆在後台設定，暫停填寫';
+            requestExpiredCatchUp();
+        }
+        let catchUpExpiredOpenDate = null;
+        const catchUpRequested = new Set();
+        function requestExpiredCatchUp() {
+            const open = currentBaseHotel ? openBatchFor(currentBaseHotel, currentDept) : null;
+            const date = open?.entry?.openDate || '';
+            if (!date || !InventoryOpenDate.openDateExpired(date, InventoryOpenDate.taipeiToday())) return;
+            if (typeof catchUpExpiredOpenDate !== 'function') return;
+            const token = open.batch.id + '|' + date;
+            if (catchUpRequested.has(token)) return;
+            catchUpRequested.add(token);
+            Promise.resolve(catchUpExpiredOpenDate(open.batch.id)).catch(error => console.warn('開放日期自動改期失敗', error));
         }
         function notifyExpiredOpenDate() {
             const open = currentBaseHotel ? openBatchFor(currentBaseHotel, currentDept) : null;
@@ -1144,6 +1157,7 @@
                 const { initializeApp } = await import("https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js");
                 const { initializeFirestore, memoryLocalCache, collection, doc, setDoc, getDocs, writeBatch, getDoc, addDoc, query, where, onSnapshot, runTransaction } = await import("https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js");
                 const { getStorage, ref, uploadString, getDownloadURL } = await import("https://www.gstatic.com/firebasejs/10.13.0/firebase-storage.js");
+                const { getFunctions, httpsCallable } = await import("https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js");
 
                 const firebaseConfig = {
                     apiKey: "AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4", authDomain: "hotel-inventory-3a1ad.firebaseapp.com",
@@ -1152,6 +1166,9 @@
                 };
 
                 const app = initializeApp(firebaseConfig);
+                const openDateFunctions = getFunctions(app, 'asia-east1');
+                catchUpExpiredOpenDate = batchId => httpsCallable(openDateFunctions, 'inventoryOpenDateCatchUp')({ batchId });
+                requestExpiredCatchUp();
                 
                 db = initializeFirestore(app, {
                     localCache: memoryLocalCache(),
@@ -1412,7 +1429,10 @@
                         const after=openBatchFor(currentBaseHotel,currentDept)?.entry?.openDate;
                         if(after!==before){
                             applyDepartmentDate();renderItems(true);
-                            if(before&&after)showMessage(`上一批已簽收，現在開放 ${after} 的單據。`,false);
+                            if(before&&after){
+                                const caughtUp=InventoryOpenDate.openDateExpired(before, InventoryOpenDate.taipeiToday());
+                                showMessage(caughtUp?`開放日期已改為 ${after}，請填這一天。`:`上一批已簽收，現在開放 ${after} 的單據。`,false);
+                            }
                         }
                     }else if(!hotelOpen)renderHome(false);
                 },error=>{console.error('開放日期讀取失敗',error);showMessage('單據日期同步失敗，請重新整理後再填。');});

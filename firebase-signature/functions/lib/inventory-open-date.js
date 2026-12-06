@@ -1,5 +1,5 @@
 /* 盤點開放日期：一間實體飯店一批，收送日設定單獨列出的非房務部門自成一批。
- * 簽收（或兩天未簽自動結單）後由雲端函式寫入下一批 openDate，現場只能寫入 openDate。
+ * 簽收後由雲端函式寫入下一批 openDate。開放日比今天早超過一天時，改開今天或之後的收送日。現場只能寫入 openDate。
  * 瀏覽器與 Cloud Functions 共用；需先載入 flower-branch.js。 */
 (function (root) {
     const TODAY_HOTELS = ['歐遊', 'H2O', '花季Ａ館', '花季Ｃ館', '花季', '文七', '好六', '媚力泊'];
@@ -121,7 +121,9 @@
     }
 
     const filled = value => value !== undefined && value !== null && String(value).trim() !== '';
-    const signed = receipt => !!receipt && !receipt.manualDeletedReceipt && !!(receipt.clientSig || receipt.driverSig);
+    // 畫面上的簽名，或系統自動簽收（autoSigned，沒有手寫圖）都算已簽。
+    const signed = receipt => !!receipt && !receipt.manualDeletedReceipt &&
+        (!!(receipt.clientSig || receipt.driverSig) || receipt.autoSigned === true);
     // 簽名從無到有＝結單；從有到無（撤銷、刪單）＝退回。其他寫入不動批次。
     function signatureChange(before, after) {
         const was = signed(before), now = signed(after);
@@ -215,7 +217,7 @@
         const open = day(openDate), current = day(today);
         return !!open && !!current && open < addDays(current, -1);
     }
-    // 開放日比今天早超過 2 天（今天 12/6、開放 12/3 算過期未結；12/4 仍交給兩天未簽的原規則）。
+    // 開放日比今天早超過 2 天。過期改期已改看 openDateExpired（早超過 1 天），這個界線留給舊測試。
     function openDateStale(openDate, today) {
         const open = day(openDate), current = day(today);
         return !!open && !!current && open < addDays(current, -2);
@@ -225,6 +227,29 @@
         const current = day(today);
         const next = nextOpenDate(current, batch, schedules);
         if (!(next > current)) throw new Error('下一個收送日沒有晚於今天');
+        return next;
+    }
+    // 今天當天若是收送日就用今天，否則用下一個收送日。星期幾只看收送日設定，不寫死客戶名稱。
+    function nextDeliveryOnOrAfter(today, batch, schedules) {
+        const current = day(today);
+        if (!current) throw new Error('日期格式錯誤');
+        const row = scheduleRow(schedules, batch.key, batch.scheduleDepartment);
+        const days = row ? parseDays(row.days) : [];
+        const step = row ? deliveryStep(row.rule) : 0;
+        if (days.length && step) {
+            for (let offset = 0; offset <= 13; offset++) {
+                const candidate = addDays(current, offset);
+                if (days.includes(weekday(candidate))) return candidate;
+            }
+            throw new Error('找不到今天或之後的收送日');
+        }
+        return current;
+    }
+    // 簽收（含自動簽收）開下一批。算出來的日子若已過，改開今天或之後的收送日，避免停在已經沒有收送的那一天。
+    function advanceTarget(receiptDate, batch, schedules, today) {
+        const next = nextOpenDate(receiptDate, batch, schedules);
+        const current = day(today);
+        if (current && next < current) return nextDeliveryOnOrAfter(current, batch, schedules);
         return next;
     }
     // 現場複點有數字時以複點為準，否則看初點。空白當 0；不是數字則無法判斷。
@@ -319,7 +344,7 @@
     const api = {
         TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION, FREE_DATE_HOTELS, LINKED_DEPARTMENTS, linkedBatches, linkedTo,
         dept, key, norm, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
-        targetDate, nextOpenDate, nextOpenAfterToday, filled, signed, signatureChange, advancePatch, revertPatch,
+        targetDate, nextOpenDate, nextOpenAfterToday, nextDeliveryOnOrAfter, advanceTarget, filled, signed, signatureChange, advancePatch, revertPatch,
         closeAt, autoCloseDue, closable, summaryEntry, checkWrite, taipeiToday, openDateExpired, openDateStale,
         inventoryQuantity, inventoryHasQuantity, lineQuantity, receiptHasPositiveItem, replaceOpenDatePatch, describeOpenDateBatches,
     };

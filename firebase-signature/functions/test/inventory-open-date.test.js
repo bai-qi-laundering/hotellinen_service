@@ -107,6 +107,10 @@ test('signature transitions', () => {
     assert.equal(O.signatureChange({ driverSig: 'u' }, { driverSig: 'u', clientSig: 'v' }), null);
     assert.equal(O.signatureChange({ driverSig: 'u' }, null).type, 'removed');
     assert.equal(O.signatureChange({ driverSig: 'u' }, { driverSig: 'u', manualDeletedReceipt: true }).type, 'removed');
+    assert.equal(O.signatureChange({}, { autoSigned: true }).type, 'signed');
+    assert.equal(O.signatureChange({ autoSigned: true }, { autoSigned: true, items: [1] }), null);
+    assert.equal(O.signatureChange({ clientSig: 'u' }, { clientSig: 'u', autoSigned: true }), null);
+    assert.equal(O.signatureChange({ autoSigned: true }, { autoSigned: false }).type, 'removed');
     assert.equal(O.signatureChange({ items: [] }, { items: [1] }), null);
 });
 
@@ -171,6 +175,18 @@ test('the next delivery date after today follows the schedule', () => {
     // 2026-12-06 is Sunday. 禾寓 餐廳 is Mon/Wed/Fri, so the next receipt is Monday 12/7.
     assert.equal(O.nextOpenAfterToday('2026-12-06', O.batchFor('禾寓', '餐廳', rows), rows), '2026-12-07');
     assert.equal(O.nextOpenAfterToday('2026-12-06', O.batchFor('禾寓', '房務', []), []), '2026-12-07');
+});
+
+test('a delivery day on or after today follows the schedule and skips days that are not listed', () => {
+    // Every day except Monday. The customer name is only test data; the days come from the schedule.
+    const rows = [{ hotel: '每日館', department: '房務', days: [0, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
+    const batch = O.batchFor('每日館', '房務', rows);
+    assert.equal(O.nextDeliveryOnOrAfter('2026-12-06', batch, rows), '2026-12-06');
+    assert.equal(O.nextDeliveryOnOrAfter('2026-12-07', batch, rows), '2026-12-08');
+    // 12/4 is Friday. The next listed day is Saturday 12/5, which is already past on Sunday, so the open date is Sunday.
+    assert.equal(O.advanceTarget('2026-12-04', batch, rows, '2026-12-06'), '2026-12-06');
+    assert.equal(O.advanceTarget('2026-12-04', batch, rows, '2026-12-07'), '2026-12-08');
+    assert.equal(O.advanceTarget('2026-12-06', batch, rows, '2026-12-06'), '2026-12-08');
 });
 
 test('batches with no inventory department are omitted from the boss list', () => {
@@ -281,6 +297,8 @@ test('boss page and field page use the shared open-date guards', () => {
     assert.match(field, /此日期已過期，請聯絡老闆/);
     assert.match(field, /InventoryOpenDate\.openDateExpired/);
     assert.match(field, /notifyExpiredOpenDate\(\)/);
+    assert.match(field, /inventoryOpenDateCatchUp/);
+    assert.match(field, /requestExpiredCatchUp\(\)/);
 });
 
 test('targetDate matches the inventory page schedule calculation', () => {
