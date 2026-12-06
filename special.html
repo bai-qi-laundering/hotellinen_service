@@ -110,6 +110,7 @@
         import { liveStatusGroups } from './special-status.js?v=20261204-special-open';
         import { inventoryCatalog, buildInventoryWrites, mergeOfficeInventoryRecord } from './special-inventory.js?v=20261126-partial-office';
         import { taipeiParts, taipeiToday, formatTaipeiStamp, formatMd } from './special-time.js?v=20261027-inventory';
+        import { PENDING_SIGNATURE, SIGNATURE_JPEG_QUALITY, commitBatches, readInventoryById, signatureObjectPath, signatureScale, stampSignature } from './special-submit.js?v=20261206-submit-batch';
 
         const pageParams = new URLSearchParams(location.search);
         const demo = pageParams.get('demo') === '1';
@@ -149,9 +150,9 @@
                 control.dataset.saveDisabled = '1';
                 control.disabled = true;
             });
-            document.querySelectorAll('[data-action="confirm-sign"], [data-action="confirm-return"], [data-action="confirm-office"]').forEach(button => {
+            document.querySelectorAll('[data-action="confirm-sign"], [data-action="confirm-return"], [data-action="confirm-office"], [data-action="confirm-wash"], [data-action="confirm-spread"]').forEach(button => {
                 button.dataset.saveLabel = button.textContent;
-                button.textContent = '儲存中，請稍候…';
+                button.textContent = '送出中…';
             });
         }
         function finishSaving() {
@@ -162,7 +163,26 @@
             if (deferredDocs === null) return;
             docs = deferredDocs;
             deferredDocs = null;
-            render();
+        }
+        function endSaving(deferRender) {
+            const paint = () => {
+                finishSaving();
+                render();
+            };
+            if (deferRender) requestAnimationFrame(() => { paint(); });
+            else paint();
+        }
+        function dismissItemPopup() {
+            reopenAfter = Date.now() + 700;
+            popupId = null;
+            popupSlip = null;
+            foldPad = null;
+            document.getElementById('itemPopup').classList.add('hidden');
+        }
+        function dismissOfficePopup() {
+            officeIds = [];
+            officePad = null;
+            document.getElementById('officePopup').classList.add('hidden');
         }
         let popupId = null;
         let shipQty = 1;
@@ -237,16 +257,6 @@
                 })),
             };
         }
-        async function checkLatest(transaction, upserts) {
-            const { doc } = window.__specialFs;
-            const snapshots = await Promise.all(upserts.map(item => transaction.get(doc(db, 'special_items', item.id))));
-            snapshots.forEach((snapshot, index) => {
-                const expected = docs.find(item => item.id === upserts[index].id);
-                if (Boolean(expected) !== snapshot.exists() || (expected && JSON.stringify(firestoreShape(expected)) !== JSON.stringify(firestoreShape(snapshot.data())))) {
-                    throw new Error('這筆已被其他人更新，請重新開啟確認後再試；本次沒有覆寫');
-                }
-            });
-        }
         const DEMO_STORE = 'special-demo-docs-v1';
         function readDemo() {
             try {
@@ -266,55 +276,102 @@
                 return;
             }
             if (!db) throw new Error('尚未連上資料庫');
+            if (!upserts.length) return;
             try {
-                const { doc, runTransaction } = window.__specialFs;
-                await runTransaction(db, async transaction => {
-                    await checkLatest(transaction, upserts);
-                    upserts.forEach(item => transaction.set(doc(db, 'special_items', item.id), firestoreShape(item)));
-                });
+                const { doc, writeBatch } = window.__specialFs;
+                await commitBatches(db, upserts.map(item => ({
+                    collection: 'special_items',
+                    id: item.id,
+                    data: firestoreShape(item),
+                })), { writeBatch, doc });
             } catch (error) {
                 if (permissionDenied(error)) throw new Error(RULE_HINT);
                 throw error;
             }
         }
-        async function persistSent(specialUpserts, inventoryRecords) {
+        async function persistOfficeNames(upserts) {
+            if (!upserts.length) return;
             if (useMock) {
-                await persist(specialUpserts);
+                await persist(upserts);
                 return;
             }
             if (!db) throw new Error('尚未連上資料庫');
-            const { doc, runTransaction } = window.__specialFs;
             try {
-                await runTransaction(db, async transaction => {
-                    await checkLatest(transaction, specialUpserts);
-                    const refs = inventoryRecords.map(record => doc(db, 'inventory_records', record.id));
-                    const existing = await Promise.all(refs.map(ref => transaction.get(ref)));
-                    inventoryRecords.forEach((record, index) => {
-                        const merged = mergeOfficeInventoryRecord(existing[index].exists() ? existing[index].data() : null, record);
-                        const { id, ...fields } = merged;
-                        transaction.set(refs[index], fields, { merge: true });
-                    });
-                    for (const item of specialUpserts) transaction.set(doc(db, 'special_items', item.id), firestoreShape(item));
-                });
+                const { doc, writeBatch } = window.__specialFs;
+                await commitBatches(db, upserts.map(item => ({
+                    collection: 'special_items',
+                    id: item.id,
+                    data: { officeName: item.officeName },
+                    merge: true,
+                })), { writeBatch, doc });
+            } catch (error) {
+                if (permissionDenied(error)) throw new Error(RULE_HINT);
+                throw error;
+            }
+        }
+        async function loadInventoryRecords(ids) {
+            if (!ids.length) return new Map();
+            const { collection, query, where, documentId, getDocsFromServer } = window.__specialFs;
+            return readInventoryById(ids, { getDocsFromServer, query, collection, where, documentId, db });
+        }
+        async function persistSent(specialUpserts, inventoryRecords, existing, nameUpserts = []) {
+            if (useMock) {
+                await persist([...nameUpserts, ...specialUpserts]);
+                return;
+            }
+            if (!db) throw new Error('尚未連上資料庫');
+            const found = existing || await loadInventoryRecords(inventoryRecords.map(record => record.id));
+            const ops = [];
+            for (const item of nameUpserts) {
+                ops.push({ collection: 'special_items', id: item.id, data: { officeName: item.officeName }, merge: true });
+            }
+            for (const record of inventoryRecords) {
+                const merged = mergeOfficeInventoryRecord(found.get(record.id) || null, record);
+                const { id, ...fields } = merged;
+                ops.push({ collection: 'inventory_records', id, data: fields, merge: true });
+            }
+            for (const item of specialUpserts) {
+                ops.push({ collection: 'special_items', id: item.id, data: firestoreShape(item) });
+            }
+            try {
+                const { doc, writeBatch } = window.__specialFs;
+                await commitBatches(db, ops, { writeBatch, doc });
             } catch (error) {
                 if (permissionDenied(error)) throw new Error('無法寫入盤點或特處（Firebase 權限不足）。這張出貨單沒有送出。');
                 throw error;
             }
         }
+        function compressSignature(dataUrl) {
+            return new Promise(resolve => {
+                const image = new Image();
+                image.onload = () => {
+                    const size = signatureScale(image.naturalWidth || image.width, image.naturalHeight || image.height);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = size.width;
+                    canvas.height = size.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+                    resolve(canvas.toDataURL('image/jpeg', SIGNATURE_JPEG_QUALITY));
+                };
+                image.onerror = () => resolve(dataUrl);
+                image.src = dataUrl;
+            });
+        }
         async function storeSignature(dataUrl, id, kind) {
             if (!dataUrl) return '';
-            // Small folding signatures already have a supported inline representation.
-            // Save them with the document, without two serial Storage round trips.
-            if (kind === 'fold' || kind === 'rework' || kind === 'wash' || kind === 'spread' || kind === 'return' || useMock || !storage) return dataUrl;
+            const compact = await compressSignature(dataUrl);
+            if (useMock || !storage) return compact;
             try {
                 const { ref, uploadString, getDownloadURL } = window.__specialSt;
-                const file = ref(storage, `special_signatures/${taipeiToday()}/${id}_${kind}_${Date.now()}.jpg`);
-                await uploadString(file, dataUrl, 'data_url');
+                const file = ref(storage, signatureObjectPath(taipeiToday(), id, kind, Date.now()));
+                await uploadString(file, compact, 'data_url');
                 return await getDownloadURL(file);
             } catch (error) {
                 console.warn(error);
                 toast('雲端圖片空間無法上傳，簽名已改存在單據裡');
-                return dataUrl;
+                return compact;
             }
         }
 
@@ -682,18 +739,9 @@
             document.querySelector('[data-action="close-popup"]').textContent = '取消';
             document.getElementById('itemPopup').classList.remove('hidden');
         }
-        function showItemSaved(message, doc) {
-            foldPad = null;
-            document.getElementById('popupActions').innerHTML = `<p role="status" data-testid="save-success" class="mt-4 p-4 bg-green-50 text-green-800 font-black rounded-xl">${esc(message)}</p>`;
-            document.getElementById('popupHistory').innerHTML = historyHtml(doc || currentPopupDoc());
-            document.querySelector('[data-action="close-popup"]').textContent = '完成，返回清單';
-        }
         function closeItem() {
             if (saving) return;
-            reopenAfter = Date.now() + 700;
-            popupId = null;
-            foldPad = null;
-            document.getElementById('itemPopup').classList.add('hidden');
+            dismissItemPopup();
         }
         function paintReason() {
             document.querySelectorAll('[data-reason]').forEach(button => {
@@ -709,30 +757,32 @@
         }
         async function saveOfficeName(input) {
             if (saving) return;
+            let result;
             try {
-                const result = updateOfficeName(docs, input.dataset.officeFor, input.value);
-                if (!result.upserts.length) return;
-                startSaving();
-                await persist(result.upserts);
-                docs = result.docs.length >= docs.length ? result.docs : docs.map(item => result.upserts.find(next => next.id === item.id) || item);
+                result = updateOfficeName(docs, input.dataset.officeFor, input.value);
+            } catch (error) {
+                toast(error.message || '品名沒有存好');
+                return;
+            }
+            if (!result.upserts.length) return;
+            try {
+                await persistOfficeNames(result.upserts);
+                const saved = new Map(result.upserts.map(item => [item.id, item.officeName]));
+                docs = docs.map(item => saved.has(item.id) && item.officeName !== saved.get(item.id) ? { ...item, officeName: saved.get(item.id) } : item);
             } catch (error) {
                 toast(error.message || '品名沒有存好');
                 if (permissionDenied(error) || /權限不足/.test(error.message || '')) showBanner(error.message);
-            } finally {
-                finishSaving();
             }
         }
-        async function flushOfficeNames() {
-            const inputs = [...document.querySelectorAll('[data-office-for]')];
-            let current = docs;
+        function dirtyOfficeNames(current = docs) {
+            let next = current;
             const upserts = [];
-            for (const input of inputs) {
-                const result = updateOfficeName(current, input.dataset.officeFor, input.value);
-                current = result.docs;
+            for (const input of document.querySelectorAll('[data-office-for]')) {
+                const result = updateOfficeName(next, input.dataset.officeFor, input.value);
+                next = result.docs;
                 upserts.push(...result.upserts);
             }
-            if (upserts.length) await persist(upserts);
-            docs = current;
+            return { docs: next, upserts };
         }
         async function confirmSign() {
             const doc = currentPopupDoc();
@@ -741,6 +791,7 @@
             const pool = signPoolQty(docs, doc);
             if (shipQty < pool && !chosenReason()) return toast('數量沒有全部出貨，請選擇退回原因');
             const resigning = doc.status === '已簽名';
+            let submitted = false;
             try {
                 startSaving();
                 const time = new Date().toISOString();
@@ -750,15 +801,15 @@
                 });
                 await persist(applied.upserts);
                 docs = applied.docs;
-                render();
                 const message = resigning ? '已重新簽名' : (shipQty < pool ? '已拆成可出貨與重工' : '已簽名，可以出貨');
-                showItemSaved(message);
+                dismissItemPopup();
                 toast(message);
+                submitted = true;
             } catch (error) {
                 toast(error.message || '簽名沒有存好');
                 if (/權限不足/.test(error.message || '')) showBanner(error.message);
             } finally {
-                finishSaving();
+                endSaving(submitted);
             }
         }
         function slipLines(key) {
@@ -792,6 +843,7 @@
             if (saving || !popupSlip) return;
             if (!foldPad?.hasInk()) return toast('請先簽名');
             const lines = slipLines(popupSlip);
+            let submitted = false;
             try {
                 startSaving();
                 const time = new Date().toISOString();
@@ -799,18 +851,19 @@
                 const applied = signWashBatch(docs, lines.map(item => item.id), { signature, time, actuals: washActual });
                 await persist(applied.upserts);
                 docs = applied.docs;
-                render();
                 const flagged = applied.upserts.filter(item => item.discrepancyOpen).map(item => item.item);
-                showItemSaved(flagged.length ? `已收下，數量不符已標給辦公室：${flagged.join('、')}` : '已收下', applied.docs.find(item => item.id === lines[0].id));
-                toast(flagged.length ? '已收下，並通知辦公室數量不符' : '已收下');
+                dismissItemPopup();
+                toast(flagged.length ? `已收下，數量不符：${flagged.join('、')}` : '已收下');
+                submitted = true;
             } catch (error) {
                 toast(error.message || '簽名沒有存好');
-            } finally { finishSaving(); }
+            } finally { endSaving(submitted); }
         }
         async function confirmSpread() {
             const doc = currentPopupDoc();
             if (!doc || saving) return;
             if (!foldPad?.hasInk()) return toast('請先簽名');
+            let submitted = false;
             try {
                 startSaving();
                 const time = new Date().toISOString();
@@ -818,17 +871,18 @@
                 const applied = signSpreadItem(docs, doc.id, { signature, time });
                 await persist(applied.upserts);
                 docs = applied.docs;
-                render();
-                showItemSaved('已送到摺疊');
+                dismissItemPopup();
                 toast('已送到摺疊');
+                submitted = true;
             } catch (error) {
                 toast(error.message || '簽名沒有存好');
-            } finally { finishSaving(); }
+            } finally { endSaving(submitted); }
         }
         async function confirmReturn() {
             const doc = currentPopupDoc();
             if (!doc || saving) return;
             if (!foldPad?.hasInk()) return toast('請先簽名');
+            let submitted = false;
             try {
                 startSaving();
                 const time = new Date().toISOString();
@@ -840,12 +894,12 @@
                     delete officeActual[item.id];
                     if (item.status !== '已簽名') officeChecked.delete(item.id);
                 }
-                render();
-                showItemSaved('已退回洗滌。飯店送出日不變，洗滌頁掛在今天。');
+                dismissItemPopup();
                 toast('已退回洗滌');
+                submitted = true;
             } catch (error) {
                 toast(error.message || '沒有退回');
-            } finally { finishSaving(); }
+            } finally { endSaving(submitted); }
         }
         function toggleOfficeCheck(id) {
             if (officeChecked.has(id)) officeChecked.delete(id);
@@ -874,10 +928,11 @@
         async function confirmOffice() {
             if (saving) return;
             if (!officePad?.hasInk()) return toast('請先簽名');
+            let submitted = false;
             try {
                 startSaving();
-                await flushOfficeNames();
-                await loadConfig(true);
+                const named = dirtyOfficeNames(docs);
+                docs = named.docs;
                 if (!catalogReady) return toast('盤點品項還沒載入，請稍後再試');
                 const lines = sheetLines(officeIds);
                 const hotel = lines[0]?.hotel || '';
@@ -889,23 +944,29 @@
                     showNameAlert(bad);
                     return;
                 }
-                const signature = await storeSignature(officePad.dataUrl(), officeIds[0] || 'sheet', 'office');
+                if (!lines.length || lines.some(item => !officeChecked.has(item.id))) return toast('請重新勾選這次要送出的品項');
                 const time = new Date().toISOString();
                 const received = {};
                 for (const item of lines) received[item.id] = officeActual[item.id] ?? foldedHandedQty(item);
-                if (!lines.length || lines.some(item => !officeChecked.has(item.id))) return toast('請重新勾選這次要送出的品項');
-                const applied = sendSheet(docs, officeIds, { signature, time, schedules, received });
+                const applied = sendSheet(docs, officeIds, { signature: PENDING_SIGNATURE, time, schedules, received });
                 const records = buildInventoryWrites(applied.upserts.filter(item => Number(item.qty) > 0), catalog.get(hotel), {
-                    signature,
+                    signature: PENDING_SIGNATURE,
                     timestamp: new Date().toLocaleString(),
                 });
-                await persistSent(applied.upserts, records);
+                const [signature, existing] = await Promise.all([
+                    storeSignature(officePad.dataUrl(), officeIds[0] || 'sheet', 'office'),
+                    loadInventoryRecords(records.map(record => record.id)),
+                ]);
+                stampSignature(applied.docs, PENDING_SIGNATURE, signature);
+                stampSignature(applied.upserts, PENDING_SIGNATURE, signature);
+                stampSignature(records, PENDING_SIGNATURE, signature);
+                const sentIds = new Set(applied.upserts.map(item => item.id));
+                await persistSent(applied.upserts, records, existing, named.upserts.filter(item => !sentIds.has(item.id)));
                 docs = applied.docs;
                 officeIds.forEach(id => { officeChecked.delete(id); delete officeActual[id]; });
-                document.getElementById('officePopup').classList.add('hidden');
-                officePad = null;
-                render();
+                dismissOfficePopup();
                 toast('已送出，並寫進盤點');
+                submitted = true;
             } catch (error) {
                 if (error?.ids) {
                     document.getElementById('officePopup').classList.add('hidden');
@@ -917,7 +978,7 @@
                 toast(error.message || '沒有送出');
                 if (/權限不足/.test(error.message || '')) showBanner(error.message);
             } finally {
-                finishSaving();
+                endSaving(submitted);
             }
         }
         document.body.addEventListener('click', event => {
@@ -953,18 +1014,20 @@
             } else if (action === 'close-name-alert') {
                 document.getElementById('nameAlert').classList.add('hidden');
             } else if (action === 'open-office') {
-                startSaving();
-                flushOfficeNames().then(async () => {
-                    await syncOfficeTemplateFromSheet();
-                    if (!catalogReady) return toast('盤點品項還沒載入，請稍後再試');
-                    const sheet = officeSheets(docs, { hotels, catalog })[Number(button.dataset.sheet)];
-                    const lines = (sheet?.items || []).filter(item => officeChecked.has(item.id));
-                    if (!lines.length) return toast('請勾選這次要送出的品項');
-                    const bad = lines.filter(item => !nameMatches(sheet.hotel, item.officeName));
-                    document.querySelectorAll('[data-office-for]').forEach(paintOfficeInput);
-                    if (bad.length) return showNameAlert(bad);
-                    openOffice(Number(button.dataset.sheet));
-                }).catch(error => toast(error.message || '品名設定沒有同步')).finally(finishSaving);
+                try {
+                    docs = dirtyOfficeNames(docs).docs;
+                } catch (error) {
+                    toast(error.message || '出貨品名沒有改好');
+                    return;
+                }
+                if (!catalogReady) return toast('盤點品項還沒載入，請稍後再試');
+                const sheet = officeSheets(docs, { hotels, catalog })[Number(button.dataset.sheet)];
+                const lines = (sheet?.items || []).filter(item => officeChecked.has(item.id));
+                if (!lines.length) return toast('請勾選這次要送出的品項');
+                const bad = lines.filter(item => !nameMatches(sheet.hotel, item.officeName));
+                document.querySelectorAll('[data-office-for]').forEach(paintOfficeInput);
+                if (bad.length) return showNameAlert(bad);
+                openOffice(Number(button.dataset.sheet));
             } else if (action === 'close-office') {
                 document.getElementById('officePopup').classList.add('hidden');
             } else if (action === 'clear-office') officePad?.clear();
@@ -1051,6 +1114,15 @@
                 await loadConfig(true);
             }
         }
+        function refreshOfficeCatalog() {
+            if (mode !== 'office' || demo || useMock || !db) return;
+            syncOfficeTemplateFromSheet().then(() => {
+                const popupOpen = !document.getElementById('itemPopup').classList.contains('hidden')
+                    || !document.getElementById('officePopup').classList.contains('hidden');
+                if (saving || popupOpen || document.activeElement?.dataset?.officeFor) return;
+                render();
+            }).catch(error => console.warn(error));
+        }
         async function boot() {
             if (demo) {
                 docs = readDemo() || demoDepartmentDocs();
@@ -1091,6 +1163,7 @@
                 await loadConfig();
                 if (!useMock) {
                     subscribeSpecial();
+                    refreshOfficeCatalog();
                 }
             } catch (error) {
                 console.warn(error);

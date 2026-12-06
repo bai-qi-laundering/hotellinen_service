@@ -91,7 +91,7 @@ test('office items can open the same return-wash block; shipped cards and other 
     assert.match(spread, /\$\{returnWashBlock\(doc\)\}/);
     assert.equal(spread.includes('confirm-rework'), false);
 
-    const officeReturn = page.slice(page.indexOf('function paintOfficeReturn('), page.indexOf('function showItemSaved('));
+    const officeReturn = page.slice(page.indexOf('function paintOfficeReturn('), page.indexOf('function closeItem('));
     assert.match(officeReturn, /returnWashBlock\(doc, '退回洗滌'\)/);
     assert.match(officeReturn, /id="foldCanvas"/);
     assert.match(officeReturn, /doc\.status !== '已簽名'/);
