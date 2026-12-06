@@ -1,5 +1,5 @@
 /* 盤點開放日期：一間實體飯店一批，收送日設定單獨列出的非房務部門自成一批。
- * 簽收（或兩天未簽自動結單）後由雲端函式寫入下一批 openDate，現場只能寫入 openDate。
+ * 簽收後由雲端函式寫入下一批 openDate。開放日比今天早超過一天時，改開今天或之後的收送日。現場只能寫入 openDate。
  * 瀏覽器與 Cloud Functions 共用；需先載入 flower-branch.js。 */
 (function (root) {
     const TODAY_HOTELS = ['歐遊', 'H2O', '花季Ａ館', '花季Ｃ館', '花季', '文七', '好六', '媚力泊'];
@@ -121,7 +121,9 @@
     }
 
     const filled = value => value !== undefined && value !== null && String(value).trim() !== '';
-    const signed = receipt => !!receipt && !receipt.manualDeletedReceipt && !!(receipt.clientSig || receipt.driverSig);
+    // 畫面上的簽名，或系統自動簽收（autoSigned，沒有手寫圖）都算已簽。
+    const signed = receipt => !!receipt && !receipt.manualDeletedReceipt &&
+        (!!(receipt.clientSig || receipt.driverSig) || receipt.autoSigned === true);
     // 簽名從無到有＝結單；從有到無（撤銷、刪單）＝退回。其他寫入不動批次。
     function signatureChange(before, after) {
         const was = signed(before), now = signed(after);
@@ -205,11 +207,146 @@
             throw new Error(`此飯店目前只能填寫 ${day(entry.openDate)} 的單據，請返回重新開啟飯店`);
     }
 
+    function taipeiToday(now = Date.now()) {
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+        }).format(new Date(now));
+    }
+    // 開放日比今天早超過 1 天（今天 12/6、開放 12/4 算過期；12/5 不算）。
+    function openDateExpired(openDate, today) {
+        const open = day(openDate), current = day(today);
+        return !!open && !!current && open < addDays(current, -1);
+    }
+    // 開放日比今天早超過 2 天。過期改期已改看 openDateExpired（早超過 1 天），這個界線留給舊測試。
+    function openDateStale(openDate, today) {
+        const open = day(openDate), current = day(today);
+        return !!open && !!current && open < addDays(current, -2);
+    }
+    // 今天之後的下一張單據日期，沿用收送日與收送規則（nextOpenDate）。
+    function nextOpenAfterToday(today, batch, schedules) {
+        const current = day(today);
+        const next = nextOpenDate(current, batch, schedules);
+        if (!(next > current)) throw new Error('下一個收送日沒有晚於今天');
+        return next;
+    }
+    // 今天當天若是收送日就用今天，否則用下一個收送日。星期幾只看收送日設定，不寫死客戶名稱。
+    function nextDeliveryOnOrAfter(today, batch, schedules) {
+        const current = day(today);
+        if (!current) throw new Error('日期格式錯誤');
+        const row = scheduleRow(schedules, batch.key, batch.scheduleDepartment);
+        const days = row ? parseDays(row.days) : [];
+        const step = row ? deliveryStep(row.rule) : 0;
+        if (days.length && step) {
+            for (let offset = 0; offset <= 13; offset++) {
+                const candidate = addDays(current, offset);
+                if (days.includes(weekday(candidate))) return candidate;
+            }
+            throw new Error('找不到今天或之後的收送日');
+        }
+        return current;
+    }
+    // 簽收（含自動簽收）開下一批。算出來的日子若已過，改開今天或之後的收送日，避免停在已經沒有收送的那一天。
+    function advanceTarget(receiptDate, batch, schedules, today) {
+        const next = nextOpenDate(receiptDate, batch, schedules);
+        const current = day(today);
+        if (current && next < current) return nextDeliveryOnOrAfter(current, batch, schedules);
+        return next;
+    }
+    // 現場複點有數字時以複點為準，否則看初點。空白當 0；不是數字則無法判斷。
+    function inventoryQuantity(record) {
+        if (!record || record.item === '_MANUAL_BORDER_') return 0;
+        const raw = record.doubleCount !== undefined && record.doubleCount !== null && String(record.doubleCount).trim() !== ''
+            ? record.doubleCount : record.count;
+        if (raw === undefined || raw === null || String(raw).trim() === '') return 0;
+        const n = Number(String(raw).trim());
+        return Number.isFinite(n) ? n : NaN;
+    }
+    function inventoryHasQuantity(record) {
+        if (!record || record.item === '_MANUAL_BORDER_') return false;
+        const n = inventoryQuantity(record);
+        return !Number.isFinite(n) || n !== 0;
+    }
+    // 品項任一數量欄不是 0，才算物流單真的有貨。純 0 不算。無法解讀的值視為有貨，避免誤推進。
+    function lineQuantity(item) {
+        if (item == null || typeof item !== 'object') {
+            const n = Number(item);
+            return Number.isFinite(n) ? n : NaN;
+        }
+        const values = [item.actualQty, item.originalQty, item.bqQty];
+        let unreadable = false;
+        for (const raw of values) {
+            if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+            const n = Number(raw);
+            if (!Number.isFinite(n)) unreadable = true;
+            else if (n !== 0) return n;
+        }
+        return unreadable ? NaN : 0;
+    }
+    function receiptHasPositiveItem(receipt) {
+        const items = receipt?.items;
+        if (!Array.isArray(items) || !items.length) return false;
+        return items.some(item => {
+            const n = lineQuantity(item);
+            return !Number.isFinite(n) || n !== 0;
+        });
+    }
+    // 老闆改日期、空單自動推進都走這份：開放日換了，第一筆盤點時間必須清掉，撤銷簽名才不會誤判下一批已開始。
+    function replaceOpenDatePatch(newDate, now, reason) {
+        const date = day(newDate);
+        if (!date) throw new Error('日期格式錯誤');
+        return {
+            openDate: date,
+            lockedDate: date,
+            lockedDepartment: '',
+            departmentLockedDates: null,
+            openStartedAt: null,
+            openSetBy: reason || '',
+            needsReview: '',
+            updatedAt: now,
+        };
+    }
+    function entryForBatch(batches, id) {
+        if (!batches) return null;
+        if (Object.prototype.hasOwnProperty.call(batches, id)) return batches[id];
+        const target = norm(id);
+        for (const [storedId, entry] of Object.entries(batches)) {
+            if (norm(storedId) === target) return entry;
+        }
+        return null;
+    }
+    // 老闆頁只列 master_template 品項經 batchFor 對上的批次（全名相等，半形全形視為同一館）。
+    // 對不上的舊鍵（禾寓、富野汽旅、捷中正__特處這類沒有盤點部門的列）不列出，也不刪 Firestore。
+    // 不以字首併客戶：鼎王與鼎王-七賢店、富野與富野汽旅是不同識別；富野汽旅要進富野只走既有的 batchFor。
+    function describeOpenDateBatches(items, schedules, batches) {
+        const real = new Map();
+        for (const row of items || []) {
+            const batch = batchFor(row.baseName, row.deptName, schedules);
+            if (!batch) continue;
+            const id = norm(batch.id);
+            if (!real.has(id)) real.set(id, { batch, hotels: new Set() });
+            if (row.hotel) real.get(id).hotels.add(row.hotel);
+        }
+        const rows = [];
+        for (const group of real.values()) {
+            rows.push({
+                batch: group.batch,
+                hotels: [...group.hotels].sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')),
+                entry: entryForBatch(batches, group.batch.id),
+                editable: true,
+            });
+        }
+        rows.sort((a, b) => Number(!!b.entry?.needsReview) - Number(!!a.entry?.needsReview)
+            || Number(!!b.hotels.length) - Number(!!a.hotels.length)
+            || String(a.batch.id).localeCompare(String(b.batch.id), 'zh-Hant'));
+        return rows;
+    }
+
     const api = {
         TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION, FREE_DATE_HOTELS, LINKED_DEPARTMENTS, linkedBatches, linkedTo,
-        dept, key, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
-        targetDate, nextOpenDate, filled, signed, signatureChange, advancePatch, revertPatch,
-        closeAt, autoCloseDue, closable, summaryEntry, checkWrite,
+        dept, key, norm, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
+        targetDate, nextOpenDate, nextOpenAfterToday, nextDeliveryOnOrAfter, advanceTarget, filled, signed, signatureChange, advancePatch, revertPatch,
+        closeAt, autoCloseDue, closable, summaryEntry, checkWrite, taipeiToday, openDateExpired, openDateStale,
+        inventoryQuantity, inventoryHasQuantity, lineQuantity, receiptHasPositiveItem, replaceOpenDatePatch, describeOpenDateBatches,
     };
     root.InventoryOpenDate = api;
     if (typeof module === 'object' && module.exports) module.exports = api;

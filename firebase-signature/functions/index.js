@@ -14,7 +14,7 @@ import { issueStatement, testConnection, voidStatement } from './lib/einvoice-is
 import { deliverStatementEmail, resolveSendMethod } from './lib/statement-delivery.js';
 import { statementPdfBuffer } from './lib/statement-pdf.js';
 import nodemailer from 'nodemailer';
-import { handleReceiptWrite, runAutoClose } from './lib/inventory-open-date-service.js';
+import { catchUpExpiredOpenDate, handleReceiptWrite, runAutoClose } from './lib/inventory-open-date-service.js';
 
 if (BILLING_CRON !== '30 9 1,25,28,29,30,31 * *' || BILLING_TIME_ZONE !== 'Asia/Taipei') {
     throw new Error('結帳排程常數與部署字串不一致');
@@ -77,7 +77,7 @@ export const inventoryOpenDateOnReceipt = onDocumentWritten({
     if (result.changed || result.review) logger.info('inventory_open_date', { receipt: event.params.receiptId, ...result });
 });
 
-// 物流單兩天未簽自動結單：每天 12:05（台北）開下一批。沒有到期的批次時只讀 1 份摘要。
+// 每天 12:05（台北）：過期的開放日改開今天或之後的收送日。沒有到期批次時只讀 1 份摘要。
 export const inventoryOpenDateAutoClose = onSchedule({
     schedule: '5 12 * * *',
     timeZone: 'Asia/Taipei',
@@ -86,8 +86,31 @@ export const inventoryOpenDateAutoClose = onSchedule({
     retryCount: 2,
 }, async () => {
     const result = await runAutoClose({ db, logger });
-    logger.info('inventory_auto_close', { closed: result.closed.length, failures: result.failures?.length || 0 });
+    logger.info('inventory_auto_close', {
+        closed: result.closed.length,
+        expiredAdvanced: result.expiredAdvanced?.length || 0,
+        skipped: result.skipped?.length || 0,
+        failures: result.failures?.length || 0,
+    });
     if (result.failures?.length) throw new Error(`有 ${result.failures.length} 個批次自動結單失敗`);
+});
+
+// 現場頁只有在看到過期日期時才呼叫一次，不另排程。沒過期就不寫。
+export const inventoryOpenDateCatchUp = onCall({
+    region,
+    invoker: 'public',
+    timeoutSeconds: 30,
+    memory: '256MiB',
+    maxInstances: 5,
+}, async request => {
+    const batchId = String(request.data?.batchId || '').trim();
+    if (!batchId) throw new HttpsError('invalid-argument', '缺少批次');
+    try {
+        return await catchUpExpiredOpenDate({ db, batchId, logger });
+    } catch (error) {
+        logger.error('inventory_open_date_catchup_failed', { batchId, error: error.message });
+        throw new HttpsError('failed-precondition', '開放日期沒有改成下一個收送日');
+    }
 });
 
 function staffEmail(request, purpose = 'invoice') {

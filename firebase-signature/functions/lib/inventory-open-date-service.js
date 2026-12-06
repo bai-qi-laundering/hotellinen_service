@@ -5,16 +5,18 @@ import './inventory-open-date.js';
 
 const O = globalThis.InventoryOpenDate;
 const SCHEDULE_TTL = 5 * 60 * 1000;
-let scheduleCache = { at: 0, value: null };
+let scheduleCache = { at: 0, value: null, items: [] };
 
 export async function loadSchedules(db, now = Date.now()) {
     if (scheduleCache.value && now - scheduleCache.at < SCHEDULE_TTL) return scheduleCache.value;
     const snap = await db.collection('inventory_config').doc('master_template').get();
-    const value = (snap.exists && Array.isArray(snap.data().deliverySchedules)) ? snap.data().deliverySchedules : [];
-    scheduleCache = { at: now, value };
+    const data = snap.exists ? snap.data() : {};
+    const value = Array.isArray(data.deliverySchedules) ? data.deliverySchedules : [];
+    const items = Array.isArray(data.items) ? data.items : [];
+    scheduleCache = { at: now, value, items };
     return value;
 }
-export function resetScheduleCache() { scheduleCache = { at: 0, value: null }; }
+export function resetScheduleCache() { scheduleCache = { at: 0, value: null, items: [] }; }
 
 const stateRef = (db, id) => db.collection(O.STATE_COLLECTION).doc(id);
 const summaryRef = db => db.collection(O.SUMMARY_PATH[0]).doc(O.SUMMARY_PATH[1]);
@@ -30,7 +32,7 @@ async function writeState(tx, db, batch, state, patch) {
 }
 
 export async function advanceBatch({ db, batch, receipt, schedules, now, reason }) {
-    const nextOpen = O.nextOpenDate(receipt.date, batch, schedules);
+    const nextOpen = O.advanceTarget(receipt.date, batch, schedules, O.taipeiToday(now));
     return db.runTransaction(async tx => {
         const snap = await tx.get(stateRef(db, batch.id));
         const state = snap.exists ? snap.data() : {};
@@ -84,38 +86,135 @@ export async function handleReceiptWrite({ db, id, before, after, now = Date.now
     return result;
 }
 
-// 每天中午後：開放日期已滿兩天、物流單有品項卻沒人簽，視為結單並開下一批。
+// 開放日比今天早超過一天時，改開今天或之後的下一個收送日。舊日期的盤點與物流單留在原地。
+async function advanceExpiredBatch({ db, batch, fromDate, schedules, now, today, logger }) {
+    let nextOpen;
+    try {
+        nextOpen = O.nextDeliveryOnOrAfter(today, batch, schedules);
+    } catch (error) {
+        logger.error('inventory_auto_close_expired_failed', { batch: batch.id, error: error.message });
+        return { error: error.message };
+    }
+    if (!(nextOpen > fromDate)) return { skipped: 'next-not-after', from: fromDate, nextOpen };
+    try {
+        const advanced = await db.runTransaction(async tx => {
+            const snap = await tx.get(stateRef(db, batch.id));
+            const state = snap.exists ? snap.data() : {};
+            const current = O.day(state.openDate) || fromDate;
+            if (current && !O.openDateExpired(current, today)) return null;
+            if (!(nextOpen > current)) return null;
+            const patch = O.replaceOpenDatePatch(nextOpen, now, 'automatic-expired');
+            await writeState(tx, db, batch, state, patch);
+            return { batch: batch.id, from: current, openDate: nextOpen };
+        });
+        if (advanced) logger.info('inventory_auto_close_expired', advanced);
+        return advanced ? { advanced } : { skipped: 'already-current' };
+    } catch (error) {
+        logger.error('inventory_auto_close_expired_failed', { batch: batch.id, error: error.message });
+        return { error: error.message };
+    }
+}
+
+async function advanceExpiredOpenDates({ db, batches, schedules, items, now, today, logger }) {
+    const described = O.describeOpenDateBatches(items, schedules, batches);
+    const realByNorm = new Map(described.map(row => [O.norm(row.batch.id), row]));
+    const queued = new Map();
+    const skipped = [], failures = [], expiredAdvanced = [];
+    const logged = new Set();
+    const skip = (batch, reason, extra = {}) => {
+        const key = `${batch}|${reason}`;
+        if (logged.has(key)) return;
+        logged.add(key);
+        skipped.push({ batch, reason, ...extra });
+        logger.info('inventory_auto_close_expired_skip', { batch, reason, ...extra });
+    };
+    for (const [id, entry] of Object.entries(batches)) {
+        if (!O.openDateExpired(entry?.openDate, today)) continue;
+        const real = realByNorm.get(O.norm(id));
+        if (!real) {
+            skip(id, 'no-inventory-department');
+            continue;
+        }
+        if (!O.openDateExpired(real.entry?.openDate, today)) {
+            if (id !== real.batch.id) skip(id, 'duplicate-width-key', { canonical: real.batch.id });
+            continue;
+        }
+        const prev = queued.get(O.norm(real.batch.id));
+        if (!prev || id === real.batch.id) queued.set(O.norm(real.batch.id), real);
+    }
+    for (const row of queued.values()) {
+        const outcome = await advanceExpiredBatch({
+            db, batch: row.batch, fromDate: O.day(row.entry.openDate), schedules, now, today, logger,
+        });
+        if (outcome.error) failures.push({ batch: row.batch.id, error: outcome.error });
+        else if (outcome.skipped) skip(row.batch.id, outcome.skipped, { from: outcome.from, nextOpen: outcome.nextOpen });
+        else if (outcome.advanced) expiredAdvanced.push(outcome.advanced);
+    }
+    return { expiredAdvanced, skipped, failures };
+}
+
+// 現場頁只在看到過期日期時呼叫一次。沒過期、或沒有盤點部門的舊鍵，不寫資料。
+export async function catchUpExpiredOpenDate({ db, batchId, now = Date.now(), logger = console }) {
+    const id = String(batchId || '').trim();
+    if (!id) return { changed: false, reason: 'no-batch' };
+    const today = O.taipeiToday(now);
+    const schedules = await loadSchedules(db, now);
+    const summary = await summaryRef(db).get();
+    const batches = summary.exists ? summary.data().batches || {} : {};
+    const described = O.describeOpenDateBatches(scheduleCache.items || [], schedules, batches);
+    const row = described.find(entry => O.norm(entry.batch.id) === O.norm(id));
+    if (!row) return { changed: false, reason: 'no-inventory-department' };
+    const from = O.day(row.entry?.openDate);
+    if (!O.openDateExpired(from, today)) return { changed: false, reason: 'not-expired' };
+    const outcome = await advanceExpiredBatch({ db, batch: row.batch, fromDate: from, schedules, now, today, logger });
+    if (outcome.error) throw new Error(outcome.error);
+    if (!outcome.advanced) return { changed: false, reason: outcome.skipped || 'unchanged' };
+    return { changed: true, ...outcome.advanced };
+}
+
+// 每天中午後：開放日比今天早超過一天就改開今天或之後的收送日，數量留在原日期。
+// 另外，開放日還沒過期、但物流單有實際數量且已滿兩天沒人簽時，仍照簽收開下一批。
 export async function runAutoClose({ db, now = Date.now(), logger = console }) {
     const summary = await summaryRef(db).get();
     const batches = summary.exists ? summary.data().batches || {} : {};
-    const due = Object.entries(batches).filter(([, entry]) => O.autoCloseDue(entry.openDate, now));
-    if (!due.length) return { closed: [] };
+    const today = O.taipeiToday(now);
+    const due = Object.entries(batches).filter(([, entry]) => O.autoCloseDue(entry?.openDate, now));
+    const expired = Object.entries(batches).filter(([, entry]) => O.openDateExpired(entry?.openDate, today));
+    if (!due.length && !expired.length) return { closed: [], failures: [], expiredAdvanced: [], skipped: [] };
     const schedules = await loadSchedules(db, now);
-    const byDate = new Map();
-    for (const [id, entry] of due) {
-        if (!byDate.has(entry.openDate)) byDate.set(entry.openDate, []);
-        byDate.get(entry.openDate).push({ id, entry });
-    }
-    const closed = [], failures = [];
-    for (const [date, rows] of byDate) {
-        const receipts = await db.collection('logistics_records').where('date', '==', date).get();
-        for (const { id } of rows) {
-            const found = receipts.docs.find(doc => O.closable(doc.data(), date) && batchOfReceipt(doc.data(), schedules)?.id === id);
-            if (!found) continue;
-            const batch = batchOfReceipt(found.data(), schedules);
-            try {
-                const receipt = { ...found.data(), id: found.id }, reason = O.signed(found.data()) ? 'signature' : 'automatic';
-                const result = await advanceBatch({ db, batch, receipt, schedules, now, reason });
-                if (result.changed) closed.push(result);
-                for (const other of O.linkedBatches(batch, schedules)) {
-                    const linked = await advanceBatch({ db, batch: other, receipt, schedules, now, reason });
-                    if (linked.changed) closed.push(linked);
+    const items = scheduleCache.items || [];
+    const caughtUp = await advanceExpiredOpenDates({ db, batches, schedules, items, now, today, logger });
+    const caught = new Set(caughtUp.expiredAdvanced.map(row => O.norm(row.batch)));
+    const pendingDue = due.filter(([id]) => !caught.has(O.norm(id)));
+    const closed = [], failures = [...caughtUp.failures];
+    if (pendingDue.length) {
+        const byDate = new Map();
+        for (const [id, entry] of pendingDue) {
+            if (!byDate.has(entry.openDate)) byDate.set(entry.openDate, []);
+            byDate.get(entry.openDate).push({ id, entry });
+        }
+        for (const [date, rows] of byDate) {
+            const receipts = await db.collection('logistics_records').where('date', '==', date).get();
+            for (const { id } of rows) {
+                const found = receipts.docs.find(doc => O.closable(doc.data(), date) && O.receiptHasPositiveItem(doc.data())
+                    && O.norm(batchOfReceipt(doc.data(), schedules)?.id) === O.norm(id));
+                if (!found) continue;
+                const batch = batchOfReceipt(found.data(), schedules);
+                try {
+                    const receipt = { ...found.data(), id: found.id };
+                    const reason = O.signed(found.data()) ? 'signature' : 'automatic';
+                    const result = await advanceBatch({ db, batch, receipt, schedules, now, reason });
+                    if (result.changed) closed.push(result);
+                    for (const other of O.linkedBatches(batch, schedules)) {
+                        const linked = await advanceBatch({ db, batch: other, receipt, schedules, now, reason });
+                        if (linked.changed) closed.push(linked);
+                    }
+                } catch (error) {
+                    failures.push({ batch: id, error: error.message });
+                    logger.error('inventory_auto_close_failed', { batch: id, error: error.message });
                 }
-            } catch (error) {
-                failures.push({ batch: id, error: error.message });
-                logger.error('inventory_auto_close_failed', { batch: id, error: error.message });
             }
         }
     }
-    return { closed, failures };
+    return { closed, failures, expiredAdvanced: caughtUp.expiredAdvanced, skipped: caughtUp.skipped };
 }

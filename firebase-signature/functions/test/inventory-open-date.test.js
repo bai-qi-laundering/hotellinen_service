@@ -107,6 +107,10 @@ test('signature transitions', () => {
     assert.equal(O.signatureChange({ driverSig: 'u' }, { driverSig: 'u', clientSig: 'v' }), null);
     assert.equal(O.signatureChange({ driverSig: 'u' }, null).type, 'removed');
     assert.equal(O.signatureChange({ driverSig: 'u' }, { driverSig: 'u', manualDeletedReceipt: true }).type, 'removed');
+    assert.equal(O.signatureChange({}, { autoSigned: true }).type, 'signed');
+    assert.equal(O.signatureChange({ autoSigned: true }, { autoSigned: true, items: [1] }), null);
+    assert.equal(O.signatureChange({ clientSig: 'u' }, { clientSig: 'u', autoSigned: true }), null);
+    assert.equal(O.signatureChange({ autoSigned: true }, { autoSigned: false }).type, 'removed');
     assert.equal(O.signatureChange({ items: [] }, { items: [1] }), null);
 });
 
@@ -134,6 +138,167 @@ test('inventory writes only to the open date', () => {
     assert.doesNotThrow(() => O.checkWrite({ openDate: '2026-12-02' }, '2026-12-02'));
     assert.throws(() => O.checkWrite({ openDate: '2026-12-02' }, '2026-12-01'), /只能填寫 2026-12-02/);
     assert.throws(() => O.checkWrite(null, '2026-12-01'), /尚未設定/);
+});
+
+test('an open date more than one day before today is expired; more than two days is stale', () => {
+    assert.equal(O.taipeiToday(Date.parse('2026-12-05T16:30:00Z')), '2026-12-06');
+    assert.equal(O.openDateExpired('2026-12-04', '2026-12-06'), true);
+    assert.equal(O.openDateExpired('2026-12-05', '2026-12-06'), false);
+    assert.equal(O.openDateExpired('2026-12-06', '2026-12-06'), false);
+    assert.equal(O.openDateStale('2026-12-03', '2026-12-06'), true);
+    assert.equal(O.openDateStale('2026-12-04', '2026-12-06'), false);
+});
+
+test('replacing an open date clears the first-count timestamp', () => {
+    const patch = O.replaceOpenDatePatch('2026-12-08', 9, 'boss');
+    assert.equal(patch.openDate, '2026-12-08');
+    assert.equal(patch.lockedDate, '2026-12-08');
+    assert.equal(patch.openStartedAt, null);
+    assert.equal(patch.openSetBy, 'boss');
+    assert.equal(patch.needsReview, '');
+    assert.equal(Object.hasOwn(patch, 'latestSignedReceiptDate'), false);
+});
+
+test('a logistics line counts only when some quantity is not zero', () => {
+    assert.equal(O.receiptHasPositiveItem({ items: [1] }), true);
+    assert.equal(O.receiptHasPositiveItem({ items: [0] }), false);
+    assert.equal(O.receiptHasPositiveItem({ items: [{ itemName: '桌巾', originalQty: '0', actualQty: '0' }] }), false);
+    assert.equal(O.receiptHasPositiveItem({ items: [{ itemName: '桌巾', originalQty: '0', actualQty: '2' }] }), true);
+    assert.equal(O.receiptHasPositiveItem({ items: [] }), false);
+    assert.equal(O.inventoryHasQuantity({ item: '桌巾', count: '0', doubleCount: '' }), false);
+    assert.equal(O.inventoryHasQuantity({ item: '桌巾', count: '0', doubleCount: '3' }), true);
+    assert.equal(O.inventoryHasQuantity({ item: '_MANUAL_BORDER_', count: '1' }), false);
+});
+
+test('the next delivery date after today follows the schedule', () => {
+    const rows = [{ hotel: '禾寓', department: '餐廳', days: [1, 3, 5], rule: '收件後的下一個收送日' }];
+    // 2026-12-06 is Sunday. 禾寓 餐廳 is Mon/Wed/Fri, so the next receipt is Monday 12/7.
+    assert.equal(O.nextOpenAfterToday('2026-12-06', O.batchFor('禾寓', '餐廳', rows), rows), '2026-12-07');
+    assert.equal(O.nextOpenAfterToday('2026-12-06', O.batchFor('禾寓', '房務', []), []), '2026-12-07');
+});
+
+test('a delivery day on or after today follows the schedule and skips days that are not listed', () => {
+    // Every day except Monday. The customer name is only test data; the days come from the schedule.
+    const rows = [{ hotel: '每日館', department: '房務', days: [0, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
+    const batch = O.batchFor('每日館', '房務', rows);
+    assert.equal(O.nextDeliveryOnOrAfter('2026-12-06', batch, rows), '2026-12-06');
+    assert.equal(O.nextDeliveryOnOrAfter('2026-12-07', batch, rows), '2026-12-08');
+    // 12/4 is Friday. The next listed day is Saturday 12/5, which is already past on Sunday, so the open date is Sunday.
+    assert.equal(O.advanceTarget('2026-12-04', batch, rows, '2026-12-06'), '2026-12-06');
+    assert.equal(O.advanceTarget('2026-12-04', batch, rows, '2026-12-07'), '2026-12-08');
+    assert.equal(O.advanceTarget('2026-12-06', batch, rows, '2026-12-06'), '2026-12-08');
+});
+
+test('batches with no inventory department are omitted from the boss list', () => {
+    const schedules = [
+        { hotel: '禾寓', department: '餐廳', days: [1, 3, 5], rule: '收件後的下一個收送日' },
+        { hotel: '鼎王-七賢店', department: '餐廳', days: [1], rule: '收件後的下一個收送日' },
+        { hotel: '驛館', department: '法餐', days: [2, 4, 6], rule: '收件後的下一個收送日' },
+        { hotel: '好六', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
+        { hotel: '捷中正', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
+    ];
+    const items = [
+        { hotel: '禾寓 餐廳', baseName: '禾寓', deptName: '餐廳', item: '桌巾' },
+        { hotel: '富野汽旅 房務', baseName: '富野汽旅', deptName: '房務', item: '床單' },
+        { hotel: '富野 房務', baseName: '富野', deptName: '房務', item: '床單' },
+        { hotel: '鼎王-七賢店 餐廳', baseName: '鼎王-七賢店', deptName: '餐廳', item: '巾' },
+        { hotel: '花季Ａ館 房務', baseName: '花季Ａ館', deptName: '房務', item: '巾' },
+        { hotel: 'H2O 房務', baseName: 'H2O', deptName: '房務', item: '巾' },
+        { hotel: '好六 房務', baseName: '好六', deptName: '房務', item: '巾' },
+        { hotel: '好六 特處', baseName: '好六', deptName: '特處', item: '巾' },
+        { hotel: '花季 餐廳', baseName: '花季', deptName: '餐廳', item: '巾' },
+        { hotel: '捷中正 房務', baseName: '捷中正', deptName: '房務', item: '巾' },
+        { hotel: '驛館 房務', baseName: '驛館', deptName: '房務', item: '巾' },
+        { hotel: '驛館 法餐', baseName: '驛館', deptName: '法餐', item: '巾' },
+    ];
+    const rows = O.describeOpenDateBatches(items, schedules, {
+        '禾寓': { openDate: '2026-12-04', key: '禾寓', department: '' },
+        '禾寓__餐廳': { openDate: '2026-12-08', key: '禾寓', department: '餐廳' },
+        '富野': { openDate: '2026-12-05', key: '富野', department: '' },
+        '富野汽旅': { openDate: '2026-12-01', key: '富野汽旅', department: '' },
+        '鼎王': { openDate: '2026-12-01', key: '鼎王', department: '' },
+        '鼎王-七賢店__餐廳': { openDate: '2026-12-05', key: '鼎王-七賢店', department: '餐廳' },
+        '花季Ａ館': { openDate: '2026-12-02', key: '花季Ａ館', department: '' },
+        '捷中正__特處': { openDate: '2026-12-03', key: '捷中正', department: '特處' },
+        '林森': { openDate: '2026-12-01', key: '林森', department: '' },
+        '福客來': { openDate: '2026-12-01', key: '福客來', department: '' },
+        '高廬': { openDate: '2026-12-01', key: '高廬', department: '' },
+        '建工': { openDate: '2026-12-01', key: '建工', department: '' },
+        '禾鮮': { openDate: '2026-12-01', key: '禾鮮', department: '' },
+    });
+    const byId = id => rows.find(row => row.batch.id === id);
+    for (const id of ['禾寓', '富野汽旅', '鼎王', '捷中正__特處', '林森', '福客來', '高廬', '建工', '禾鮮'])
+        assert.equal(byId(id), undefined, id);
+    assert.equal(rows.some(row => /沒有盤點部門/.test(JSON.stringify(row))), false);
+    assert.equal(byId('禾寓__餐廳').editable, true);
+    assert.equal(byId('禾寓__餐廳').entry.openDate, '2026-12-08');
+    assert.deepEqual(byId('禾寓__餐廳').hotels, ['禾寓 餐廳']);
+    assert.equal(byId('富野').editable, true);
+    assert.ok(byId('富野').hotels.includes('富野汽旅 房務'));
+    assert.equal(O.key('富野汽旅'), '富野');
+    assert.equal(byId('鼎王-七賢店__餐廳').editable, true);
+    assert.equal(rows.filter(row => O.norm(row.batch.id) === '花季A館').length, 1);
+    assert.equal(byId('花季A館').editable, true);
+    assert.equal(byId('花季A館').entry.openDate, '2026-12-02');
+    for (const id of ['H2O', '好六', '好六__特處', '花季', '捷中正', '驛館', '驛館__法餐'])
+        assert.equal(byId(id).editable, true, id);
+    // Hiding 捷中正__特處 does not change the signature link or its own delivery days.
+    assert.deepEqual(O.linkedBatches(O.batchFor('捷中正', '房務', schedules), schedules).map(batch => batch.id), ['捷中正__特處']);
+});
+
+test('the field date control shows the expired notice and still locks the picker', () => {
+    const html = fs.readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
+    const start = html.indexOf('        function openBatchFor');
+    const end = html.indexOf('        const canvas = document.getElementById', start);
+    const picker = { disabled: false, title: '' };
+    const hint = { hidden: true, className: '', textContent: '' };
+    const messages = [];
+    const context = vm.createContext({
+        InventoryOpenDate: O,
+        deliverySchedules: [{ hotel: '禾寓', department: '餐廳', days: [1, 3, 5], rule: '收件後的下一個收送日' }],
+        currentBaseHotel: '禾寓',
+        currentDept: '餐廳',
+        openDates: { '禾寓__餐廳': { openDate: '2020-01-01' } },
+        document: { getElementById: id => id === 'datePicker' ? picker : hint },
+        showMessage: text => messages.push(text),
+    });
+    vm.runInContext(html.slice(start, end), context);
+    context.updateXidasiDateControl();
+    assert.equal(picker.disabled, true);
+    assert.equal(hint.hidden, false);
+    assert.equal(hint.textContent, '此日期已過期，請聯絡老闆');
+    assert.match(hint.className, /text-red-700/);
+    context.notifyExpiredOpenDate();
+    assert.deepEqual(messages, ['此日期已過期，請聯絡老闆']);
+    const today = O.taipeiToday();
+    context.openDates['禾寓__餐廳'].openDate = today;
+    context.updateXidasiDateControl();
+    assert.equal(picker.disabled, true);
+    assert.match(hint.textContent, /現場不能更改/);
+    assert.equal(hint.textContent.includes('此日期已過期'), false);
+    context.openDates['禾寓__餐廳'].openDate = O.addDays(today, -1);
+    context.updateXidasiDateControl();
+    assert.equal(hint.textContent.includes('此日期已過期'), false);
+    context.currentBaseHotel = '';
+    context.updateXidasiDateControl();
+    assert.equal(picker.disabled, false);
+    assert.equal(hint.hidden, true);
+    assert.equal(hint.textContent, '');
+});
+
+test('boss page and field page use the shared open-date guards', () => {
+    const boss = fs.readFileSync(new URL('../../../boss_admin.html', import.meta.url), 'utf8');
+    const field = fs.readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
+    assert.match(boss, /describeOpenDateBatches/);
+    assert.match(boss, /replaceOpenDatePatch/);
+    assert.match(boss, /if \(oldDate === newDate\) delete patch.openStartedAt/);
+    assert.equal(boss.includes('沒有盤點部門（只有物流單，可忽略）'), false);
+    assert.equal(boss.includes('不可更改'), false);
+    assert.match(field, /此日期已過期，請聯絡老闆/);
+    assert.match(field, /InventoryOpenDate\.openDateExpired/);
+    assert.match(field, /notifyExpiredOpenDate\(\)/);
+    assert.match(field, /inventoryOpenDateCatchUp/);
+    assert.match(field, /requestExpiredCatchUp\(\)/);
 });
 
 test('targetDate matches the inventory page schedule calculation', () => {
