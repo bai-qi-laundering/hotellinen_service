@@ -8,6 +8,8 @@ export function addInventoryQuantity(map, outletKeys, key, row, outlet = '') {
         if (!Number.isSafeInteger(total)) throw new Error('餐廳品項加總超過可用範圍');
         map[key].originalQty = String(total);
         if (row.auntNote) map[key].auntNote = [map[key].auntNote, row.auntNote].filter(Boolean).join('；');
+        const stamp = laterInventoryStamp(map[key].inventoryUpdatedAt, row.inventoryUpdatedAt);
+        if (stamp) map[key].inventoryUpdatedAt = stamp;
     } else {
         map[key] = row;
     }
@@ -182,25 +184,136 @@ export function applyFinanceItemNames(items, updates) {
 }
 
 
+// Half-width, full-width, spaces and stored aliases are the same linen item.
+function deletedItemNameKey(name) {
+    return String(name || '').normalize('NFKC').replace(/[\s\u3000]+/g, '').trim();
+}
+
+function deletedItemNameKeys(item) {
+    return [...new Set([item?.itemName, item?.inventoryItemName, ...(item?.itemNameAliases || [])]
+        .map(deletedItemNameKey).filter(Boolean))];
+}
+
+export function matchesDeletedBackup(receipt, candidate) {
+    const keys = new Set(deletedItemNameKeys(candidate));
+    return (receipt?.deletedBackupItems || []).some(removed => {
+        if (removed?.financeItemId && candidate?.financeItemId && removed.financeItemId === candidate.financeItemId) return true;
+        return deletedItemNameKeys(removed).some(key => keys.has(key));
+    });
+}
+
+function taipeiWallMs(year, month, day, hour, minute, second) {
+    const y = Number(year), m = Number(month), d = Number(day);
+    const h = Number(hour), min = Number(minute), s = Number(second || 0);
+    if (![y, m, d, h, min, s].every(Number.isInteger)) return null;
+    if (m < 1 || m > 12 || d < 1 || d > 31 || h < 0 || h > 23 || min < 0 || min > 59 || s < 0 || s > 59) return null;
+    const ms = Date.UTC(y, m - 1, d, h - 8, min, s);
+    const check = new Date(ms + 8 * 60 * 60 * 1000);
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
+    return ms;
+}
+
+function hour24(hour, marker) {
+    let h = Number(hour);
+    const mark = String(marker || '').toUpperCase();
+    if (mark === 'PM' || mark === '下午') { if (h < 12) h += 12; }
+    else if ((mark === 'AM' || mark === '上午') && h === 12) h = 0;
+    return h;
+}
+
+// Naive stamps are the shop-floor clock (Asia/Taipei). ISO strings keep their offset.
+export function parseTaipeiDateTime(value) {
+    if (value == null || value === '') return null;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime();
+    if (typeof value === 'object' && typeof value.toMillis === 'function') {
+        const ms = value.toMillis();
+        return Number.isFinite(ms) ? ms : null;
+    }
+    const text = String(value).trim().replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ');
+    if (!text) return null;
+    if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(text) || text.includes('T')) {
+        const ms = Date.parse(text);
+        if (Number.isFinite(ms)) return ms;
+    }
+    let match = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?:[ T](上午|下午|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/i.exec(text);
+    if (match && match[5] != null) return taipeiWallMs(match[1], match[2], match[3], hour24(match[5], match[4]), match[6], match[7] || 0);
+    if (match) return taipeiWallMs(match[1], match[2], match[3], 0, 0, 0);
+    match = /^(\d{1,2})\/(\d{1,2})\/(\d{4}),?\s*(上午|下午|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(上午|下午|AM|PM)?$/i.exec(text);
+    if (match) return taipeiWallMs(match[3], match[1], match[2], hour24(match[5], match[4] || match[8]), match[6], match[7] || 0);
+    return null;
+}
+
+export function laterInventoryStamp(left, right) {
+    const earlier = parseTaipeiDateTime(left);
+    const later = parseTaipeiDateTime(right);
+    if (earlier == null && later == null) return left || right || '';
+    if (earlier == null) return right || '';
+    if (later == null) return left || '';
+    return later >= earlier ? right : left;
+}
+
+export function unionDeletedBackupItems(receipts) {
+    const map = new Map();
+    for (const receipt of receipts || []) {
+        if (!receipt?.manualDeletedReceipt) continue;
+        for (const item of receipt.deletedBackupItems || []) {
+            const key = (item?.financeItemId ? `id:${item.financeItemId}` : '') || deletedItemNameKeys(item)[0] || `raw:${map.size}`;
+            if (!map.has(key)) map.set(key, item);
+        }
+    }
+    return [...map.values()];
+}
+
+// One department can have several deleted alias docs. The newest deletion is the cutoff.
+export function wholeDeletedReceiptForDept(receipts) {
+    const deleted = (receipts || []).filter(receipt => receipt?.manualDeletedReceipt);
+    if (!deleted.length) return null;
+    let deletedAt = '';
+    for (const receipt of deleted) {
+        const stamp = String(receipt.deletedAt || '');
+        if (stamp > deletedAt) deletedAt = stamp;
+    }
+    return { manualDeletedReceipt: true, deletedAt, deletedBackupItems: unionDeletedBackupItems(deleted) };
+}
+
+// Hide the deleted snapshot, including counts that already existed when the receipt was removed.
+// Counts added or edited after deletedAt, and items that are not in the backup, stay visible.
+export function suppressedByWholeDeletedReceipt(receipt, candidate) {
+    if (!receipt?.manualDeletedReceipt) return false;
+    if (matchesDeletedBackup(receipt, candidate)) return true;
+    const updated = parseTaipeiDateTime(candidate?.inventoryUpdatedAt ?? candidate?.timestamp);
+    const deleted = parseTaipeiDateTime(receipt.deletedAt);
+    if (updated == null || deleted == null) return false;
+    return updated <= deleted;
+}
+
 // An administrator may remove an item from an existing receipt while its original
 // inventory count remains. Keep that removal authoritative until explicitly restored.
 export function wasManuallyDeleted(receipt, candidate) {
     if (!receipt?.manualItemDeleted) return false;
-    const source = String(candidate?.inventoryItemName || candidate?.itemName || '').trim();
-    const display = String(candidate?.itemName || '').trim();
-    return (receipt.deletedBackupItems || []).some(removed => {
-        if (removed.financeItemId && candidate?.financeItemId && removed.financeItemId === candidate.financeItemId) return true;
-        const removedSource = normalizeItemName(removed.inventoryItemName || removed.itemName);
-        return !!removedSource && (removedSource === normalizeItemName(source) || removedSource === normalizeItemName(display));
-    });
+    return matchesDeletedBackup(receipt, candidate);
 }
 
 export function mergeReceiptAfterDeletion(receipt, items) {
-    if (receipt?.manualDeletedReceipt) throw new Error('這張物流單已在後台刪除，請重新載入');
+    if (receipt?.manualDeletedReceipt && (items || []).some(item => matchesDeletedBackup(receipt, item))) {
+        throw new Error('這張物流單已在後台刪除，請重新載入');
+    }
     if ((items || []).some(item => wasManuallyDeleted(receipt, item))) {
         throw new Error('有品項已在後台刪除，請重新載入後再簽名');
     }
-    return mergeSignedItems(receipt?.items || [], items || []);
+    // A whole-deleted doc stores items: []. Save only the items being signed.
+    const base = receipt?.manualDeletedReceipt ? [] : (receipt?.items || []);
+    return mergeSignedItems(base, items || []);
+}
+
+// merge:true does not clear manualDeletedReceipt. Set both flags on the write itself.
+export function applyWholeDeletedReceiptRevival(update, prior) {
+    if (!prior?.manualDeletedReceipt || !Object.prototype.hasOwnProperty.call(update, 'items')) return update;
+    update.manualDeletedReceipt = false;
+    update.manualItemDeleted = true;
+    if (Array.isArray(prior.deletedBackupItems)) update.deletedBackupItems = prior.deletedBackupItems;
+    return update;
 }
 
 export function mergeSignedItems(latestItems, submittedItems) {

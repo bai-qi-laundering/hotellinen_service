@@ -112,7 +112,7 @@
     <script src="receipt-inventory-read.js?v=20261022-fast-open"></script>
     <script type="module">
         import { correctedOutletGroups } from './outlet-corrections.js?v=20261112';
-        import { itemMatchesName, mergeReceiptAfterDeletion, wasManuallyDeleted, addInventoryQuantity, receiptInventoryIdentity, receiptTotalItems, outletReceiptDetails } from './logistics-items.js?v=20261127-delete-persist';
+        import { itemMatchesName, mergeReceiptAfterDeletion, wasManuallyDeleted, addInventoryQuantity, receiptInventoryIdentity, receiptTotalItems, outletReceiptDetails, laterInventoryStamp, wholeDeletedReceiptForDept, suppressedByWholeDeletedReceipt, applyWholeDeletedReceiptRevival, unionDeletedBackupItems } from './logistics-items.js?v=20261206-deleted-receipt';
         // 動態匯入可捕捉 SDK 下載失敗，避免永遠停在「載入中」。
         try {
         const [firebaseApp, firestoreSDK, storageSDK] = await Promise.all([
@@ -268,13 +268,20 @@
         async function resolveReceiptWrite(tx, date, hotel, dept) {
             const plan = FlowerReceipts.variantReceiptIds(date, hotel, dept);
             const snapshots = await Promise.all(plan.ids.map(id => tx.get(doc(db, 'logistics_records', id))));
-            const live = snapshots.filter(snapshot => snapshot.exists() && !snapshot.data().manualDeletedReceipt);
-            const choice = FlowerReceipts.chooseReceiptId(date, hotel, dept, live.map(snapshot => snapshot.id));
+            const existing = snapshots.filter(snapshot => snapshot.exists());
+            const live = existing.filter(snapshot => !snapshot.data().manualDeletedReceipt);
+            // 沒有活單時寫回整張刪除的那一張，簽新品項才是把同一張單救回來，而不是另開一張。
+            const choice = FlowerReceipts.chooseReceiptId(date, hotel, dept, (live.length ? live : existing).map(snapshot => snapshot.id));
             const snap = snapshots.find(snapshot => snapshot.id === choice.id && snapshot.exists());
+            let prior = snap ? snap.data() : null;
+            if (prior?.manualDeletedReceipt) {
+                const backups = unionDeletedBackupItems(existing.map(snapshot => snapshot.data()));
+                if (backups.length) prior = {...prior, deletedBackupItems: backups};
+            }
             return {
                 id: choice.id,
                 ref: doc(db, 'logistics_records', choice.id),
-                prior: snap ? snap.data() : null,
+                prior,
                 existed: !!snap && !snap.data().manualDeletedReceipt,
                 hotelKeyword: choice.hotelKeyword,
                 deptName: choice.deptName,
@@ -298,13 +305,15 @@
                 await runTransaction(db, async tx => {
                 const target = await resolveReceiptWrite(tx, currentDate, currentHotel, deptKey);
                 const prior = target.prior || {};
-                tx.set(target.ref, {
+                const update = {
                     date: currentDate,
-                    hotelKeyword: target.existed ? (prior.hotelKeyword || target.hotelKeyword) : target.hotelKeyword,
-                    deptName: target.existed ? (prior.deptName || target.deptName) : target.deptName,
+                    hotelKeyword: target.prior ? (prior.hotelKeyword || target.hotelKeyword) : target.hotelKeyword,
+                    deptName: target.prior ? (prior.deptName || target.deptName) : target.deptName,
                     items: mergeReceiptAfterDeletion(prior, safeItemsForDatabase),
                     timestamp: new Date().toLocaleString(), forcedSync: true
-                }, { merge: true });
+                };
+                applyWholeDeletedReceiptRevival(update, prior);
+                tx.set(target.ref, update, { merge: true });
                 });
                 groupedData[deptKey].items.forEach(item => { item.loadedActualQty = item.actualQty; });
 
@@ -521,7 +530,8 @@
                                 let key = `${deptName}_${sourceItem}`;
                                 inventoryRows.push({key,row:{
                                     deptName: deptName, itemName: sourceItem,
-                                    originalQty: extractQty(itemData), auntNote: (d.outlet && itemData.note ? `${d.outlet}：` : '') + (itemData.note || itemData.auntNote || d.note || "")
+                                    originalQty: extractQty(itemData), auntNote: (d.outlet && itemData.note ? `${d.outlet}：` : '') + (itemData.note || itemData.auntNote || d.note || ""),
+                                    inventoryUpdatedAt: itemData.timestamp || d.timestamp || d.updatedAt || ''
                                 },outlet:identity.outlet,detailItemName:identity.detailItemName});
                             }
                         };
@@ -539,6 +549,8 @@
                     if(currentHotel==='洲際'&&!outlet&&detailedKeys.has(key))return;
                     if (currentHotel === '花季' && /^[AC]館 房務$/.test(row.deptName) && inventoryMap[key]) {
                         if (Number(inventoryMap[key].originalQty) !== Number(row.originalQty)) throw new Error('花季 ' + row.deptName + '「' + row.itemName + '」全形半形盤點數量不同，請先核對原單。');
+                        const stamp = laterInventoryStamp(inventoryMap[key].inventoryUpdatedAt, row.inventoryUpdatedAt);
+                        if (stamp) inventoryMap[key].inventoryUpdatedAt = stamp;
                         return;
                     }
                     addInventoryQuantity(inventoryMap,outletKeys,key,{...row},outlet);
@@ -553,8 +565,15 @@
                     ids.push(snapshot.id);
                     flowerReceiptIds.set(branch.deptName, ids);
                 });
-                const manuallyDeletedDepts = new Set(hotelLogDocs.filter(snapshot => snapshot.data().manualDeletedReceipt)
-                    .map(snapshot => FlowerReceipts.identity(snapshot.data().hotelKeyword, snapshot.data().deptName)?.deptName || snapshot.data().deptName || '房務'));
+                const deletedReceiptsByDept = new Map();
+                hotelLogDocs.forEach(snapshot => {
+                    const data = snapshot.data();
+                    if (!data.manualDeletedReceipt) return;
+                    const dept = FlowerReceipts.identity(data.hotelKeyword, data.deptName)?.deptName || data.deptName || '房務';
+                    const group = deletedReceiptsByDept.get(dept) || [];
+                    group.push(data);
+                    deletedReceiptsByDept.set(dept, group);
+                });
                 let savedLogistics = {}, savedReceiptDetails = [];
                 FlowerReceipts.collapse(new Map(hotelLogDocs.map(snapshot => [snapshot.id, snapshot]))).forEach(docSnap => {
                     const d = docSnap.data();
@@ -577,7 +596,7 @@
                         );
                     }
 
-                    if (!savedDept && manuallyDeletedDepts.has(invItem.deptName)) continue;
+                    if (!savedDept && suppressedByWholeDeletedReceipt(wholeDeletedReceiptForDept(deletedReceiptsByDept.get(invItem.deptName)), invItem)) continue;
                     if (savedDept && wasManuallyDeleted(savedDept, invItem)) continue;
 
                     if (savedDept) {
@@ -1027,7 +1046,7 @@
                         const prior = target.prior || {};
                         // 盤點下一批日期由雲端函式在簽名寫入後決定，這裡只存簽收單。
                         const update = {timestamp:getExactTimeString(),signatureSavedAt:Date.now()};
-                        if (!target.existed) {
+                        if (!target.prior) {
                             update.date = signingDate;
                             update.hotelKeyword = target.hotelKeyword;
                             update.deptName = target.deptName;
@@ -1042,6 +1061,7 @@
                             if (!prior.clientSig && items.length)
                                 update.items=mergeReceiptAfterDeletion({...prior,items:receiptTotalItems(prior.items || [],signingHotel)}, items);
                         }
+                        applyWholeDeletedReceiptRevival(update, prior);
                         tx.set(target.ref, update, {merge:true});
                     });
                     return savedId;
