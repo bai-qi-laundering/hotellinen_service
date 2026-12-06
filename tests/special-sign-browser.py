@@ -64,11 +64,13 @@ with sync_playwright() as p:
  expect(page.locator('#itemPopup')).to_be_hidden()
  page.wait_for_timeout(750)
  page.locator('[data-action=open-item][data-id=c]').click()
- expect(page.locator('[data-action=confirm-rework]')).to_be_visible()
+ expect(page.locator('[data-action=confirm-return]')).to_have_text('退回洗滌')
+ expect(page.locator('[data-action=confirm-rework]')).to_have_count(0)
  page.locator('[data-reason="髒污"]').click()
- page.locator('[data-action=confirm-rework]').click()
- expect(page.locator('[data-testid=save-success]')).to_contain_text('已退回重工')
- assert page.evaluate("window.__specialTest.docs.find(d=>d.id==='c').status")=='重工中'
+ draw()
+ page.locator('[data-action=confirm-return]').click()
+ expect(page.locator('[data-testid=save-success]')).to_contain_text('已退回洗滌')
+ assert page.evaluate("window.__specialTest.docs.find(d=>d.id==='c').status")=='待洗滌'
  assert page.evaluate("window.__specialTest.docs.find(d=>d.id==='c').foldSignature") == ''
  assert page.evaluate("window.__specialTest.docs.find(d=>d.id==='b').status")=='已簽名'
  page.locator('[data-action=close-popup]').click();page.wait_for_timeout(750)
@@ -86,5 +88,5 @@ with sync_playwright() as p:
  assert page.evaluate("window.__specialTest.docs.find(d=>d.id==='a').status")=='已送出'
  assert page.evaluate('window.__specialTest.commits')==2
  assert not errors,errors
- print('PASS: template order, pending lock, rapid repeated clicks stay on original hotel, one commit/no Storage, success acknowledgement, signed rework, failed write retains target/signature; concurrent send cannot be overwritten')
+ print('PASS: template order, pending lock, rapid repeated clicks stay on original hotel, one commit/no Storage, success acknowledgement, return to wash, failed write retains target/signature; concurrent send cannot be overwritten')
  browser.close()

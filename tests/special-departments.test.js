@@ -203,3 +203,59 @@ test('撐開 and 辦公室 keep the original hotel send date after a return', ()
     assert.equal(officeSheets(signed.docs)[0].byDate[0].date, '2026-11-20');
     assert.equal(washSlips(split.docs)[0].date, '2026-11-22');
 });
+
+test('辦公室 can return a signed item to 洗滌, and an already sent item cannot', () => {
+    const idFactory = ids();
+    const created = addParsedEntry([], entry('文旅大毛2', '2026-11-20'), { time: '2026-11-20T01:00:00.000Z', idFactory });
+    const washed = signWashBatch(created.docs, [created.docs[0].id], { signature: 'wash', time: '2026-11-20T02:00:00.000Z' });
+    const folded = signItem(washed.docs, created.docs[0].id, { shipQty: 2, signature: 'fold-sig', time: '2026-11-20T03:00:00.000Z', idFactory });
+    const signed = folded.docs[0];
+    assert.equal(signed.status, '已簽名');
+    assert.equal(officeSheets(folded.docs).some(sheet => !sheet.sent && sheet.items.some(item => item.id === signed.id)), true);
+    assert.throws(() => returnToWash(created.docs, created.docs[0].id, {
+        qty: 1, signature: 'too-early', time: '2026-11-20T02:30:00.000Z', idFactory,
+    }), /退回洗滌/);
+
+    const partial = returnToWash(folded.docs, signed.id, {
+        qty: 1, reason: '髒污', signature: 'office-back', time: '2026-11-21T01:00:00.000Z', returnDate: '2026-11-21', idFactory,
+    });
+    const stay = partial.docs.find(doc => doc.id === signed.id);
+    const back = partial.docs.find(doc => doc.splitOf === signed.id);
+    assert.equal(stay.status, '已簽名');
+    assert.equal(stay.qty, 1);
+    assert.equal(stay.foldedQty, 1);
+    assert.equal(stay.receivedDate, '2026-11-20');
+    assert.equal(back.status, '待洗滌');
+    assert.equal(back.qty, 1);
+    assert.equal(back.receivedDate, '2026-11-20');
+    assert.equal(back.returnDate, '2026-11-21');
+    assert.equal(back.foldSignature, '');
+    assert.equal(back.officeSignature, '');
+    assert.equal(back.officeQtyFlag, false);
+    assert.equal(back.history.some(event => event.type === 'signed'), true);
+    assert.equal(back.history.at(-1).type, 'return-wash');
+    assert.equal(back.history.at(-1).reason, '髒污');
+    assert.equal(back.history.at(-1).signature, 'office-back');
+    assert.equal(returnWashHistory(back).length, 1);
+    const open = officeSheets(partial.docs).filter(sheet => !sheet.sent);
+    assert.deepEqual(open.flatMap(sheet => sheet.items.map(item => item.id)), [stay.id]);
+    assert.equal(officeSheets(partial.docs).some(sheet => sheet.items.some(item => item.id === back.id)), false);
+    assert.equal(washSlips(partial.docs).some(card => card.date === '2026-11-21' && card.slips.some(slip => slip.lines.some(line => line.id === back.id))), true);
+
+    const whole = returnToWash(partial.docs, stay.id, {
+        qty: 1, reason: '', signature: 'office-back-2', time: '2026-11-21T02:00:00.000Z', returnDate: '2026-11-21', idFactory,
+    });
+    const gone = whole.docs.find(doc => doc.id === stay.id);
+    assert.equal(gone.status, '待洗滌');
+    assert.equal(gone.history.some(event => event.type === 'signed'), true);
+    assert.equal(gone.history.at(-1).type, 'return-wash');
+    assert.equal(Object.hasOwn(gone.history.at(-1), 'reason'), false);
+    assert.equal(officeSheets(whole.docs).some(sheet => sheet.items.some(item => item.id === stay.id || item.id === back.id)), false);
+
+    const sent = sendSheet(folded.docs, [signed.id], { signature: 'office', time: '2026-11-21T05:00:00.000Z', schedules });
+    assert.equal(sent.docs.find(doc => doc.id === signed.id).status, '已送出');
+    assert.throws(() => returnToWash(sent.docs, signed.id, {
+        qty: 2, signature: 'nope', time: '2026-11-22T01:00:00.000Z', idFactory,
+    }), /已送出，無法退回洗滌/);
+    assert.equal(officeSheets(sent.docs).some(sheet => sheet.sent && sheet.items.some(item => item.id === signed.id)), true);
+});

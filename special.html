@@ -62,7 +62,7 @@
         </main>
 
         <main id="officePane" class="px-3 hidden" data-testid="office-pane">
-            <p class="text-sm text-slate-500 font-bold mt-3 mb-2">只勾這次要送出的品項；未勾選的留在辦公室。數量不對就改實收，簽完才寫進盤點。</p>
+            <p class="text-sm text-slate-500 font-bold mt-3 mb-2">只勾這次要送出的品項；未勾選的留在辦公室。數量不對就改實收，簽完才寫進盤點。要退回洗滌，按該品項的「退回洗滌」，簽名後才會離開這張出貨單。</p>
             <div id="sheetList"></div>
         </main>
     </div>
@@ -106,7 +106,7 @@
         import { FALLBACK_HOTELS, SPECIAL_MOCK_KEY, REWORK_REASONS } from './special-config.js?v=20261027-special';
         import { shipDateLabel } from './special-shipdate.js?v=20261027-special';
         import { partitionOfficeSheets, groupOfficeHistory } from './special-office-view.js?v=20261201-office-history';
-        import { signItem, reworkItem, sendSheet, updateOfficeName, foldCards, spreadCards, washSlips, officeSheets, searchableOfficeSheets, officeOutstanding, officeQtyFlags, foldedHandedQty, reworkBadge, reworkNote, signedMark, signPoolQty, signWashBatch, signSpreadItem, returnToWash, itemTrail, normalizeInFlight, departmentReadPlan, demoDepartmentDocs, newSpecialId } from './special-flow.js?v=20261204-special-open';
+        import { signItem, sendSheet, updateOfficeName, foldCards, spreadCards, washSlips, officeSheets, searchableOfficeSheets, officeOutstanding, officeQtyFlags, foldedHandedQty, reworkBadge, reworkNote, signedMark, signPoolQty, signWashBatch, signSpreadItem, returnToWash, itemTrail, normalizeInFlight, departmentReadPlan, demoDepartmentDocs, newSpecialId } from './special-flow.js?v=20261206-office-return';
         import { liveStatusGroups } from './special-status.js?v=20261204-special-open';
         import { inventoryCatalog, buildInventoryWrites, mergeOfficeInventoryRecord } from './special-inventory.js?v=20261126-partial-office';
         import { taipeiParts, taipeiToday, formatTaipeiStamp, formatMd } from './special-time.js?v=20261027-inventory';
@@ -136,7 +136,7 @@
             wash: '同一家飯店、同一個日期一起簽名。退回的單掛在退回日，飯店送出日留在每一列。',
             spread: '床單、被套、枕套。一項簽一項，簽完到摺疊。可以退回洗滌。',
             fold: '一項簽一項，簽完到辦公室。可以退回洗滌。',
-            office: '勾摺疊送出的每一項。實收和摺疊不同會留下數量不符，再簽名送出。',
+            office: '勾摺疊送出的每一項。實收和摺疊不同會留下數量不符，再簽名送出。還沒送出的品項可以退回洗滌。',
         };
         let saving = false;
         let deferredDocs = null;
@@ -149,7 +149,7 @@
                 control.dataset.saveDisabled = '1';
                 control.disabled = true;
             });
-            document.querySelectorAll('[data-action="confirm-sign"], [data-action="confirm-rework"], [data-action="confirm-office"]').forEach(button => {
+            document.querySelectorAll('[data-action="confirm-sign"], [data-action="confirm-return"], [data-action="confirm-office"]').forEach(button => {
                 button.dataset.saveLabel = button.textContent;
                 button.textContent = '儲存中，請稍候…';
             });
@@ -166,7 +166,6 @@
         }
         let popupId = null;
         let shipQty = 1;
-        let reworkQty = 1;
         let reason = '';
         let officeIds = [];
         let foldPad = null;
@@ -500,12 +499,13 @@
                     ? `<p class="mt-2 text-xs font-bold text-slate-500">摺疊 ${esc(formatTaipeiStamp(item.foldSignedAt))}</p>`
                     : '';
                 const ticker = sheet.sent ? '' : `<div class="mt-2 flex items-center gap-3"><button type="button" data-action="office-check" data-id="${esc(item.id)}" class="inline-flex h-14 w-14 items-center justify-center rounded-xl border-4 ${checked ? 'border-green-700 bg-green-600 text-white' : 'border-slate-400 bg-white'} text-2xl font-black">${checked ? '✓' : ''}</button><span class="font-black">收到</span><button type="button" class="step-btn" data-action="office-step" data-id="${esc(item.id)}" data-dir="-1">－</button><b class="text-2xl">${got}</b><button type="button" class="step-btn" data-action="office-step" data-id="${esc(item.id)}" data-dir="1">＋</button><span class="font-bold text-slate-500">實收</span></div>`;
+                const returnWash = sheet.sent ? '' : `<button type="button" data-action="open-office-return" data-id="${esc(item.id)}" data-testid="office-return" class="w-full mt-3 py-4 rounded-xl bg-amber-600 text-white font-black text-lg">退回洗滌</button>`;
                 return `<div class="py-3 border-b border-slate-100" data-office-row="${esc(item.id)}">
                     <div class="flex items-center gap-3">${field}<span class="text-right"><span class="block text-xs font-bold text-slate-400">摺疊送出</span><span class="text-2xl font-black text-slate-700">${handed}</span></span></div>
                     <p class="mt-1 text-sm font-bold text-slate-700">飯店送出：${esc(item.receivedDate || "未記錄")}</p>
                     ${lineTrail(item)}
                     ${foldedAt}
-                    ${ticker}${flag}
+                    ${ticker}${flag}${returnWash}
                 </div>`;
             };
             const renderSheet = ({sheet, index}, grouped = false) => {
@@ -597,9 +597,9 @@
                 return `<p>${lines}</p>`;
             }).join('');
         }
-        function returnWashBlock(doc) {
+        function returnWashBlock(doc, label = '簽名並退回洗滌') {
             const step = doc.qty > 1 ? `<div class="flex items-center gap-3 mt-2"><span class="font-black">退回</span><button type="button" class="step-btn" data-action="step" data-which="return" data-dir="-1">－</button><b id="returnQtyLabel" class="text-2xl w-8 text-center">${returnQty}</b><span class="font-black">件</span><button type="button" class="step-btn" data-action="step" data-which="return" data-dir="1">＋</button></div>` : '';
-            return `<div class="mt-4 pt-3 border-t"><p class="font-black text-amber-800 mb-2">退回洗滌（原因可空白）</p><div class="flex flex-wrap gap-2">${reasonChips()}</div>${step}<button type="button" data-action="confirm-return" class="w-full mt-3 py-4 rounded-xl bg-amber-600 text-white font-black text-lg">簽名並退回洗滌</button></div>`;
+            return `<div class="mt-4 pt-3 border-t"><p class="font-black text-amber-800 mb-2">退回洗滌（原因可空白）</p><div class="flex flex-wrap gap-2">${reasonChips()}</div>${step}<button type="button" data-action="confirm-return" class="w-full mt-3 py-4 rounded-xl bg-amber-600 text-white font-black text-lg">${esc(label)}</button></div>`;
         }
         function paintSpread(doc) {
             const actions = document.getElementById('popupActions');
@@ -633,17 +633,13 @@
                 ? `<p data-testid="resign-hint" class="resign-note">已簽名 ${esc(formatTaipeiStamp(doc.foldSignedAt))}，重新簽名會覆蓋</p>`
                 : '';
             const shipStep = pool > 1 ? `<div class="flex items-center gap-3 mt-3"><span class="font-black">可出貨</span><button type="button" class="step-btn" data-action="step" data-which="ship" data-dir="-1">－</button><b id="shipQtyLabel" class="text-2xl w-8 text-center">${shipQty}</b><span class="font-black">件</span><button type="button" class="step-btn" data-action="step" data-which="ship" data-dir="1">＋</button></div><p id="partialHint" class="hidden text-sm font-bold text-amber-700 mt-1">沒有全部出貨的部分會退回重工，請選原因</p>` : '';
-            const reworkStep = doc.qty > 1 ? `<div class="flex items-center gap-3 mt-2"><span class="font-black">退回</span><button type="button" class="step-btn" data-action="step" data-which="rework" data-dir="-1">－</button><b id="reworkQtyLabel" class="text-2xl w-8 text-center">${reworkQty}</b><span class="font-black">件</span><button type="button" class="step-btn" data-action="step" data-which="rework" data-dir="1">＋</button></div>` : '';
-            const reworkBlock = `<div class="mt-4 pt-3 border-t"><p class="font-black text-red-700 mb-2">${resigning ? '已簽名但不能出貨，可退回重工' : '退回原因'}</p><div class="flex flex-wrap gap-2">${reasonChips()}</div>${reworkStep}
-                <button type="button" data-action="confirm-rework" data-testid="rework-confirm" class="w-full mt-3 py-4 rounded-xl bg-red-600 text-white font-black">退回洗滌重工，暫不出貨</button></div>`;
             const signLabel = resigning ? '重新簽名，送到辦公室' : '簽名完成，送到辦公室';
-            const back = (doc.status === '待摺疊' || doc.status === '重工中') ? returnWashBlock(doc) : '';
+            const back = (doc.status === '待摺疊' || doc.status === '重工中' || doc.status === '已簽名') ? returnWashBlock(doc, '退回洗滌') : '';
             actions.innerHTML = `${hint}${shipStep}
                 <div class="flex justify-between items-center mt-3"><span class="font-black">摺疊簽名</span><button type="button" data-action="clear-fold" class="text-sm font-black text-red-600">清除</button></div>
                 <canvas id="foldCanvas" class="sign-canvas" data-testid="sign-pad"></canvas>
                 <button type="button" data-action="confirm-sign" data-testid="sign-confirm" class="w-full mt-3 py-4 rounded-xl bg-green-600 text-white font-black text-lg">${signLabel}</button>
-                ${back}
-                ${reworkBlock}`;
+                ${back}`;
             requestAnimationFrame(() => { foldPad = setupPad(document.getElementById('foldCanvas')); });
         }
         function openItem(id) {
@@ -653,7 +649,6 @@
             popupId = id;
             const pool = signPoolQty(docs, doc);
             shipQty = Math.min(Math.max(1, doc.qty), Math.max(1, pool));
-            reworkQty = doc.qty;
             reason = '';
             document.getElementById('popupTitle').textContent = `${doc.hotel}・${doc.item}*${doc.qty}`;
             returnQty = doc.qty;
@@ -661,6 +656,29 @@
             document.getElementById('popupBadge').textContent = reworkBadge(doc);
             document.getElementById('popupHistory').innerHTML = historyHtml(doc);
             paintActions(doc);
+            document.querySelector('[data-action="close-popup"]').textContent = '取消';
+            document.getElementById('itemPopup').classList.remove('hidden');
+        }
+        function paintOfficeReturn(doc) {
+            const actions = document.getElementById('popupActions');
+            actions.innerHTML = `<div class="flex justify-between items-center mt-3"><span class="font-black">退回簽名</span><button type="button" data-action="clear-fold" class="text-sm font-black text-red-600">清除</button></div>
+                <canvas id="foldCanvas" class="sign-canvas" data-testid="sign-pad"></canvas>
+                ${returnWashBlock(doc, '退回洗滌')}`;
+            requestAnimationFrame(() => { foldPad = setupPad(document.getElementById('foldCanvas')); });
+        }
+        function openOfficeReturn(id) {
+            if (mode !== 'office' || saving || Date.now() < reopenAfter) return;
+            const doc = docs.find(item => item.id === id);
+            if (!doc || doc.deleted || doc.status !== '已簽名') return toast('這筆不能退回洗滌');
+            popupId = id;
+            popupSlip = null;
+            returnQty = doc.qty;
+            reason = '';
+            document.getElementById('popupTitle').textContent = `${doc.hotel}・${doc.item}*${doc.qty}`;
+            document.getElementById('popupDate').textContent = `收件日 ${taipeiParts(`${doc.receivedDate}T00:00:00+08:00`).md}`;
+            document.getElementById('popupBadge').textContent = reworkBadge(doc);
+            document.getElementById('popupHistory').innerHTML = historyHtml(doc);
+            paintOfficeReturn(doc);
             document.querySelector('[data-action="close-popup"]').textContent = '取消';
             document.getElementById('itemPopup').classList.remove('hidden');
         }
@@ -743,27 +761,6 @@
                 finishSaving();
             }
         }
-        async function confirmRework() {
-            const doc = currentPopupDoc();
-            if (!doc || saving) return;
-            if (!chosenReason()) return toast('請選擇退回原因');
-            try {
-                startSaving();
-                const time = new Date().toISOString();
-                const signature = foldPad?.hasInk() ? await storeSignature(foldPad.dataUrl(), doc.id, 'rework') : '';
-                const applied = reworkItem(docs, doc.id, { reworkQty, reason: chosenReason(), signature, time, idFactory: newSpecialId });
-                await persist(applied.upserts);
-                docs = applied.docs;
-                render();
-                showItemSaved('已退回洗滌重工，保留飯店送出日期與重工標示');
-                toast('已退回洗滌重工');
-            } catch (error) {
-                toast(error.message || '重工沒有存好');
-                if (/權限不足/.test(error.message || '')) showBanner(error.message);
-            } finally {
-                finishSaving();
-            }
-        }
         function slipLines(key) {
             return docs.filter(item => !item.deleted && item.status === '待洗滌' && `${item.hotel}|${item.returnDate || item.receivedDate}` === key);
         }
@@ -839,6 +836,10 @@
                 const applied = returnToWash(docs, doc.id, { qty: returnQty, reason: chosenReason(), signature, time, idFactory: newSpecialId, returnDate: taipeiToday() });
                 await persist(applied.upserts);
                 docs = applied.docs;
+                for (const item of applied.upserts) {
+                    delete officeActual[item.id];
+                    if (item.status !== '已簽名') officeChecked.delete(item.id);
+                }
                 render();
                 showItemSaved('已退回洗滌。飯店送出日不變，洗滌頁掛在今天。');
                 toast('已退回洗滌');
@@ -925,6 +926,7 @@
             const action = button.dataset.action;
             if (action === 'toggle-office-history') { officeHistoryOpen = !officeHistoryOpen; renderSheets(); }
             else if (action === 'open-item') openItem(button.dataset.id);
+            else if (action === 'open-office-return') openOfficeReturn(button.dataset.id);
             else if (action === 'close-popup') closeItem();
             else if (action === 'clear-fold') foldPad?.clear();
             else if (action === 'confirm-sign') confirmSign();
@@ -935,7 +937,6 @@
             else if (action === 'wash-step') stepWash(button.dataset.id, Number(button.dataset.dir));
             else if (action === 'office-check') toggleOfficeCheck(button.dataset.id);
             else if (action === 'office-step') stepOffice(button.dataset.id, Number(button.dataset.dir));
-            else if (action === 'confirm-rework') confirmRework();
             else if (action === 'pick-reason') { reason = button.dataset.reason; paintReason(); }
             else if (action === 'step') {
                 const doc = currentPopupDoc();
@@ -944,12 +945,9 @@
                 const pool = signPoolQty(docs, doc);
                 if (button.dataset.which === 'ship') shipQty = Math.min(pool, Math.max(1, shipQty + dir));
                 else if (button.dataset.which === 'return') returnQty = Math.min(doc.qty, Math.max(1, returnQty + dir));
-                else reworkQty = Math.min(doc.qty, Math.max(1, reworkQty + dir));
                 const shipLabel = document.getElementById('shipQtyLabel');
-                const reworkLabel = document.getElementById('reworkQtyLabel');
                 const returnLabel = document.getElementById('returnQtyLabel');
                 if (shipLabel) shipLabel.textContent = String(shipQty);
-                if (reworkLabel) reworkLabel.textContent = String(reworkQty);
                 if (returnLabel) returnLabel.textContent = String(returnQty);
                 paintReason();
             } else if (action === 'close-name-alert') {

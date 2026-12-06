@@ -658,7 +658,7 @@ export function signWashBatch(docs, ids, { signature, time, actuals = {} } = {})
     return { docs: (docs || []).map(doc => byId.get(doc.id) || clone(doc)), upserts };
 }
 
-const RETURNABLE = new Set([SPREAD_STATUS, FOLD_STATUS, REWORK_STATUS]);
+const RETURNABLE = new Set([SPREAD_STATUS, FOLD_STATUS, REWORK_STATUS, SIGNED_STATUS]);
 
 function splitExpected(source, keptQty, returnedQty) {
     const expected = Number.isInteger(source.expectedQty) ? source.expectedQty : source.qty;
@@ -682,8 +682,8 @@ export function reworkNote(doc) {
 
 export function returnToWash(docs, id, { qty, reason, signature, time, idFactory, returnDate } = {}) {
     const current = liveDoc(docs, id);
-    if (!RETURNABLE.has(current.status)) throw new Error('只有撐開或摺疊中的品項可以退回洗滌');
-    if (current.status === SENT_STATUS) throw new Error('已送出，無法修改');
+    if (current.status === SENT_STATUS) throw new Error('已送出，無法退回洗滌');
+    if (!RETURNABLE.has(current.status)) throw new Error('只有撐開、摺疊或辦公室待出貨的品項可以退回洗滌');
     if (!time) throw new Error('缺少時間');
     const count = Number(qty ?? current.qty);
     if (!Number.isInteger(count) || count < 1 || count > Number(current.qty)) throw new Error('退回數量不正確');
@@ -714,7 +714,11 @@ export function returnToWash(docs, id, { qty, reason, signature, time, idFactory
         next.shipRule = '';
         next.officeSignature = '';
         next.sentAt = '';
-        next.officeReceived = '';
+        next.officeReceived = source.status === SIGNED_STATUS ? null : '';
+        if (source.status === SIGNED_STATUS) {
+            next.officeQtyFlag = false;
+            next.officeCheckedAt = '';
+        }
         next.discrepancyOpen = false;
         next.discrepancyAckAt = '';
         const event = { type: 'return-wash', time, qty: returnedQty, round };
@@ -732,6 +736,7 @@ export function returnToWash(docs, id, { qty, reason, signature, time, idFactory
     const stay = clone(current);
     stay.qty = Number(current.qty) - count;
     stay.expectedQty = expected.stay;
+    if (current.status === SIGNED_STATUS && Number.isInteger(stay.foldedQty)) stay.foldedQty = stay.qty;
     stay.history.push({ type: 'split', time, qty: stay.qty, reason: why || '退回洗滌', round: current.round });
     const returned = asReturned(current, count, idFactory());
     return { docs: [...replace(docs.map(clone), stay), returned], upserts: [stay, returned] };
