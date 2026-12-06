@@ -173,12 +173,13 @@ test('the next delivery date after today follows the schedule', () => {
     assert.equal(O.nextOpenAfterToday('2026-12-06', O.batchFor('禾寓', '房務', []), []), '2026-12-07');
 });
 
-test('batches with no inventory department are read-only and point at the real full key', () => {
+test('batches with no inventory department are omitted from the boss list', () => {
     const schedules = [
         { hotel: '禾寓', department: '餐廳', days: [1, 3, 5], rule: '收件後的下一個收送日' },
         { hotel: '鼎王-七賢店', department: '餐廳', days: [1], rule: '收件後的下一個收送日' },
         { hotel: '驛館', department: '法餐', days: [2, 4, 6], rule: '收件後的下一個收送日' },
         { hotel: '好六', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
+        { hotel: '捷中正', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
     ];
     const items = [
         { hotel: '禾寓 餐廳', baseName: '禾寓', deptName: '餐廳', item: '桌巾' },
@@ -202,26 +203,31 @@ test('batches with no inventory department are read-only and point at the real f
         '鼎王': { openDate: '2026-12-01', key: '鼎王', department: '' },
         '鼎王-七賢店__餐廳': { openDate: '2026-12-05', key: '鼎王-七賢店', department: '餐廳' },
         '花季Ａ館': { openDate: '2026-12-02', key: '花季Ａ館', department: '' },
+        '捷中正__特處': { openDate: '2026-12-03', key: '捷中正', department: '特處' },
+        '林森': { openDate: '2026-12-01', key: '林森', department: '' },
+        '福客來': { openDate: '2026-12-01', key: '福客來', department: '' },
+        '高廬': { openDate: '2026-12-01', key: '高廬', department: '' },
+        '建工': { openDate: '2026-12-01', key: '建工', department: '' },
+        '禾鮮': { openDate: '2026-12-01', key: '禾鮮', department: '' },
     });
     const byId = id => rows.find(row => row.batch.id === id);
-    const heyu = byId('禾寓');
-    assert.equal(heyu.editable, false);
-    assert.equal(heyu.hint, '請改 禾寓｜餐廳');
+    for (const id of ['禾寓', '富野汽旅', '鼎王', '捷中正__特處', '林森', '福客來', '高廬', '建工', '禾鮮'])
+        assert.equal(byId(id), undefined, id);
+    assert.equal(rows.some(row => /沒有盤點部門/.test(JSON.stringify(row))), false);
     assert.equal(byId('禾寓__餐廳').editable, true);
     assert.equal(byId('禾寓__餐廳').entry.openDate, '2026-12-08');
     assert.deepEqual(byId('禾寓__餐廳').hotels, ['禾寓 餐廳']);
     assert.equal(byId('富野').editable, true);
     assert.ok(byId('富野').hotels.includes('富野汽旅 房務'));
-    assert.equal(byId('富野汽旅').editable, false);
-    assert.equal(byId('富野汽旅').hint, '');
-    assert.equal(byId('鼎王').editable, false);
-    assert.equal(byId('鼎王').hint.includes('七賢'), false);
+    assert.equal(O.key('富野汽旅'), '富野');
     assert.equal(byId('鼎王-七賢店__餐廳').editable, true);
     assert.equal(rows.filter(row => O.norm(row.batch.id) === '花季A館').length, 1);
     assert.equal(byId('花季A館').editable, true);
     assert.equal(byId('花季A館').entry.openDate, '2026-12-02');
     for (const id of ['H2O', '好六', '好六__特處', '花季', '捷中正', '驛館', '驛館__法餐'])
         assert.equal(byId(id).editable, true, id);
+    // Hiding 捷中正__特處 does not change the signature link or its own delivery days.
+    assert.deepEqual(O.linkedBatches(O.batchFor('捷中正', '房務', schedules), schedules).map(batch => batch.id), ['捷中正__特處']);
 });
 
 test('the field date control shows the expired notice and still locks the picker', () => {
@@ -270,7 +276,8 @@ test('boss page and field page use the shared open-date guards', () => {
     assert.match(boss, /describeOpenDateBatches/);
     assert.match(boss, /replaceOpenDatePatch/);
     assert.match(boss, /if \(oldDate === newDate\) delete patch.openStartedAt/);
-    assert.match(boss, /不可更改/);
+    assert.equal(boss.includes('沒有盤點部門（只有物流單，可忽略）'), false);
+    assert.equal(boss.includes('不可更改'), false);
     assert.match(field, /此日期已過期，請聯絡老闆/);
     assert.match(field, /InventoryOpenDate\.openDateExpired/);
     assert.match(field, /notifyExpiredOpenDate\(\)/);

@@ -289,21 +289,8 @@
         }
         return null;
     }
-    function summaryBatch(id, entry) {
-        const raw = String(id);
-        const splitAt = raw.indexOf('__');
-        const keyFromId = splitAt >= 0 ? raw.slice(0, splitAt) : raw;
-        const deptFromId = splitAt >= 0 ? raw.slice(splitAt + 2) : '';
-        const department = entry && entry.department ? entry.department : deptFromId;
-        return {
-            id: raw,
-            key: entry && entry.key ? entry.key : keyFromId,
-            department,
-            scheduleDepartment: department || '房務',
-        };
-    }
-    // 有盤點部門：master_template 品項經 batchFor 對上的批次（全名相等，半形全形視為同一館）。
-    // 對不上的舊鍵（例如只有「禾寓 餐廳」時的「禾寓」）不可改，並提示改到同全名的部門批次。
+    // 老闆頁只列 master_template 品項經 batchFor 對上的批次（全名相等，半形全形視為同一館）。
+    // 對不上的舊鍵（禾寓、富野汽旅、捷中正__特處這類沒有盤點部門的列）不列出，也不刪 Firestore。
     // 不以字首併客戶：鼎王與鼎王-七賢店、富野與富野汽旅是不同識別；富野汽旅要進富野只走既有的 batchFor。
     function describeOpenDateBatches(items, schedules, batches) {
         const real = new Map();
@@ -321,23 +308,9 @@
                 hotels: [...group.hotels].sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')),
                 entry: entryForBatch(batches, group.batch.id),
                 editable: true,
-                hint: '',
             });
         }
-        const covered = new Set(real.keys());
-        for (const [id, entry] of Object.entries(batches || {})) {
-            if (covered.has(norm(id))) continue;
-            const batch = summaryBatch(id, entry);
-            const suggestions = [...real.values()]
-                .filter(group => group.batch.department && norm(group.batch.key) === norm(batch.key))
-                .sort((a, b) => String(a.batch.department).localeCompare(String(b.batch.department), 'zh-Hant'));
-            const hint = suggestions.length
-                ? '請改 ' + suggestions.map(group => `${group.batch.key}｜${group.batch.department}`).join('、')
-                : '';
-            rows.push({ batch, hotels: [], entry: entry || null, editable: false, hint });
-        }
         rows.sort((a, b) => Number(!!b.entry?.needsReview) - Number(!!a.entry?.needsReview)
-            || Number(b.editable) - Number(a.editable)
             || Number(!!b.hotels.length) - Number(!!a.hotels.length)
             || String(a.batch.id).localeCompare(String(b.batch.id), 'zh-Hant'));
         return rows;

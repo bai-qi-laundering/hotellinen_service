@@ -406,7 +406,7 @@
     </section>
     <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261206-open-date-stale"></script>
+    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261206-hide-empty-batches"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
@@ -3134,7 +3134,7 @@
                 const schedules = template.data()?.deliverySchedules || [];
                 const rows = template.data()?.items || masterData;
                 const batches = summary.exists() ? summary.data().batches || {} : {};
-                // 沒有盤點部門的舊批次（全名對不上 batchFor）只顯示、不能改，避免改到現場不讀的那一列。
+                // 沒有盤點部門的舊批次不列出，Firestore 那一列保留、不刪。
                 openDateRows = InventoryOpenDate.describeOpenDateBatches(rows, schedules, batches);
                 const source = { signature: '簽收', automatic: '自動結單', 'automatic-empty': '空單推進', boss: '老闆頁', migration: '初始化', revert: '撤銷退回' };
                 out.innerHTML = `<table class="w-full text-left border-collapse"><thead><tr class="bg-gray-100">
@@ -3142,15 +3142,13 @@
                     openDateRows.map((row, index) => `<tr class="border-b ${row.entry?.needsReview ? 'bg-red-50' : ''}">
                         <td class="p-2 font-bold">${openDateEsc(row.batch.key)}${row.batch.department ? '｜' + openDateEsc(row.batch.department) : ''}
                             ${InventoryOpenDate.linkedTo(row.batch) ? `<div class="text-xs font-bold text-indigo-600">簽收跟著 ${openDateEsc(InventoryOpenDate.linkedTo(row.batch))}，日期照自己的收送日</div>` : ''}
-                            <div class="text-xs font-normal ${row.editable && row.hotels.length ? 'text-gray-500' : 'text-amber-700'}">${row.editable ? (row.hotels.length ? '盤點部門：' + row.hotels.map(openDateEsc).join('、') : '盤點批次') : (row.hint ? openDateEsc(row.hint) : '沒有盤點部門（只有物流單，可忽略）')}</div>
+                            <div class="text-xs font-normal text-gray-500">${row.hotels.length ? '盤點部門：' + row.hotels.map(openDateEsc).join('、') : '盤點批次'}</div>
                             ${row.entry?.needsReview ? `<div class="text-red-700 text-sm font-bold">⚠️ ${openDateEsc(row.entry.needsReview)}</div>` : ''}</td>
-                        <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || (row.editable ? '未設定（現場不能開單）' : '未設定'))}</td>
+                        <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || '未設定（現場不能開單）')}</td>
                         <td class="p-2">${openDateEsc(row.entry?.latestSignedReceiptDate || '—')}</td>
                         <td class="p-2">${openDateEsc(source[row.entry?.openSetBy] || row.entry?.openSetBy || '—')}</td>
-                        <td class="p-2 whitespace-nowrap">${row.editable
-                            ? `<input type="date" id="openDateInput${index}" value="${openDateEsc(row.entry?.openDate || '')}" class="border rounded p-1">
-                            <button onclick="changeOpenDate(${index})" class="ml-1 px-3 py-1 bg-indigo-600 text-white rounded font-bold">更改</button>`
-                            : '<span class="text-sm font-bold text-gray-500">不可更改</span>'}</td></tr>`).join('') +
+                        <td class="p-2 whitespace-nowrap"><input type="date" id="openDateInput${index}" value="${openDateEsc(row.entry?.openDate || '')}" class="border rounded p-1">
+                            <button onclick="changeOpenDate(${index})" class="ml-1 px-3 py-1 bg-indigo-600 text-white rounded font-bold">更改</button></td></tr>`).join('') +
                     '</tbody></table>';
             } catch (error) {
                 out.textContent = '讀取失敗：' + error.message;
@@ -3158,7 +3156,7 @@
         };
         window.changeOpenDate = async function(index) {
             const row = openDateRows[index];
-            if (!row?.editable) return alert(row?.hint || '此批次沒有盤點部門，不能在這裡改日期');
+            if (!row?.editable) return alert('此批次沒有盤點部門，不能在這裡改日期');
             const newDate = document.getElementById('openDateInput' + index)?.value || '';
             if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return alert('請選擇日期');
             const oldDate = row.entry?.openDate || '';
