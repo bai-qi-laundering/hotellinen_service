@@ -406,7 +406,7 @@
     </section>
     <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261129-funo-kisen"></script>
-    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261202-funo-uniform"></script>
+    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261206-open-date-stale"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
@@ -3134,31 +3134,23 @@
                 const schedules = template.data()?.deliverySchedules || [];
                 const rows = template.data()?.items || masterData;
                 const batches = summary.exists() ? summary.data().batches || {} : {};
-                const map = new Map();
-                for (const row of rows) {
-                    const batch = InventoryOpenDate.batchFor(row.baseName, row.deptName, schedules);
-                    if (!batch) continue;
-                    if (!map.has(batch.id)) map.set(batch.id, { batch, hotels: new Set() });
-                    map.get(batch.id).hotels.add(row.hotel);
-                }
-                for (const [id, entry] of Object.entries(batches)) if (!map.has(id))
-                    map.set(id, { batch: { id, key: entry.key || id, department: entry.department || '' }, hotels: new Set() });
-                openDateRows = [...map.values()].map(row => ({ ...row, entry: batches[row.batch.id] || null }))
-                    .sort((a, b) => Number(!!b.entry?.needsReview) - Number(!!a.entry?.needsReview) ||
-                        Number(!!b.hotels.size) - Number(!!a.hotels.size) || a.batch.id.localeCompare(b.batch.id, 'zh-Hant'));
-                const source = { signature: '簽收', automatic: '自動結單', boss: '老闆頁', migration: '初始化', revert: '撤銷退回' };
+                // 沒有盤點部門的舊批次（全名對不上 batchFor）只顯示、不能改，避免改到現場不讀的那一列。
+                openDateRows = InventoryOpenDate.describeOpenDateBatches(rows, schedules, batches);
+                const source = { signature: '簽收', automatic: '自動結單', 'automatic-empty': '空單推進', boss: '老闆頁', migration: '初始化', revert: '撤銷退回' };
                 out.innerHTML = `<table class="w-full text-left border-collapse"><thead><tr class="bg-gray-100">
                     <th class="p-2">飯店／批次</th><th class="p-2">開放日期</th><th class="p-2">上次簽收</th><th class="p-2">來源</th><th class="p-2">更改為</th></tr></thead><tbody>` +
                     openDateRows.map((row, index) => `<tr class="border-b ${row.entry?.needsReview ? 'bg-red-50' : ''}">
                         <td class="p-2 font-bold">${openDateEsc(row.batch.key)}${row.batch.department ? '｜' + openDateEsc(row.batch.department) : ''}
                             ${InventoryOpenDate.linkedTo(row.batch) ? `<div class="text-xs font-bold text-indigo-600">簽收跟著 ${openDateEsc(InventoryOpenDate.linkedTo(row.batch))}，日期照自己的收送日</div>` : ''}
-                            <div class="text-xs font-normal ${row.hotels.size ? 'text-gray-500' : 'text-gray-400'}">${row.hotels.size ? '盤點部門：' + [...row.hotels].map(openDateEsc).join('、') : '沒有盤點部門（只有物流單，可忽略）'}</div>
+                            <div class="text-xs font-normal ${row.editable && row.hotels.length ? 'text-gray-500' : 'text-amber-700'}">${row.editable ? (row.hotels.length ? '盤點部門：' + row.hotels.map(openDateEsc).join('、') : '盤點批次') : (row.hint ? openDateEsc(row.hint) : '沒有盤點部門（只有物流單，可忽略）')}</div>
                             ${row.entry?.needsReview ? `<div class="text-red-700 text-sm font-bold">⚠️ ${openDateEsc(row.entry.needsReview)}</div>` : ''}</td>
-                        <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || (row.hotels.size ? '未設定（現場不能開單）' : '未設定'))}</td>
+                        <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || (row.editable ? '未設定（現場不能開單）' : '未設定'))}</td>
                         <td class="p-2">${openDateEsc(row.entry?.latestSignedReceiptDate || '—')}</td>
                         <td class="p-2">${openDateEsc(source[row.entry?.openSetBy] || row.entry?.openSetBy || '—')}</td>
-                        <td class="p-2 whitespace-nowrap"><input type="date" id="openDateInput${index}" value="${openDateEsc(row.entry?.openDate || '')}" class="border rounded p-1">
-                            <button onclick="changeOpenDate(${index})" class="ml-1 px-3 py-1 bg-indigo-600 text-white rounded font-bold">更改</button></td></tr>`).join('') +
+                        <td class="p-2 whitespace-nowrap">${row.editable
+                            ? `<input type="date" id="openDateInput${index}" value="${openDateEsc(row.entry?.openDate || '')}" class="border rounded p-1">
+                            <button onclick="changeOpenDate(${index})" class="ml-1 px-3 py-1 bg-indigo-600 text-white rounded font-bold">更改</button>`
+                            : '<span class="text-sm font-bold text-gray-500">不可更改</span>'}</td></tr>`).join('') +
                     '</tbody></table>';
             } catch (error) {
                 out.textContent = '讀取失敗：' + error.message;
@@ -3166,8 +3158,9 @@
         };
         window.changeOpenDate = async function(index) {
             const row = openDateRows[index];
+            if (!row?.editable) return alert(row?.hint || '此批次沒有盤點部門，不能在這裡改日期');
             const newDate = document.getElementById('openDateInput' + index)?.value || '';
-            if (!row || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return alert('請選擇日期');
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return alert('請選擇日期');
             const oldDate = row.entry?.openDate || '';
             if (oldDate === newDate && !row.entry?.needsReview) return;
             const name = row.batch.key + (row.batch.department ? '｜' + row.batch.department : '');
@@ -3178,7 +3171,7 @@
             const out = document.getElementById('openDatesOutput');
             try {
                 let moved = 0;
-                const hotels = [...row.hotels];
+                const hotels = row.hotels || [];
                 if (oldDate && oldDate !== newDate && hotels.length) {
                     out.textContent = `正在搬移 ${oldDate} 的盤點數量…`;
                     for (let i = 0; i < hotels.length; i += 30) {
@@ -3196,8 +3189,10 @@
                     const ref = doc(db, 'inventory_batch_states', row.batch.id);
                     const snap = await tx.get(ref);
                     const state = snap.exists() ? snap.data() : {};
-                    const patch = { openDate: newDate, lockedDate: newDate, lockedDepartment: '', departmentLockedDates: null,
-                        openSetBy: 'boss', needsReview: '', hotel: row.batch.key, department: row.batch.department, updatedAt: Date.now() };
+                    const patch = { ...InventoryOpenDate.replaceOpenDatePatch(newDate, Date.now(), 'boss'),
+                        hotel: row.batch.key, department: row.batch.department };
+                    // 日期沒變（只清待核對）時保留 openStartedAt，撤銷簽名仍看得到下一批已開始。
+                    if (oldDate === newDate) delete patch.openStartedAt;
                     tx.set(ref, patch, { merge: true });
                     tx.set(doc(db, 'inventory_config', 'open_dates'),
                         { batches: { [row.batch.id]: InventoryOpenDate.summaryEntry({ ...state, ...patch }, row.batch) } }, { merge: true });

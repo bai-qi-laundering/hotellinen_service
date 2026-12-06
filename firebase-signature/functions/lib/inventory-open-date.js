@@ -205,11 +205,150 @@
             throw new Error(`此飯店目前只能填寫 ${day(entry.openDate)} 的單據，請返回重新開啟飯店`);
     }
 
+    function taipeiToday(now = Date.now()) {
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+        }).format(new Date(now));
+    }
+    // 開放日比今天早超過 1 天（今天 12/6、開放 12/4 算過期；12/5 不算）。
+    function openDateExpired(openDate, today) {
+        const open = day(openDate), current = day(today);
+        return !!open && !!current && open < addDays(current, -1);
+    }
+    // 開放日比今天早超過 2 天（今天 12/6、開放 12/3 算過期未結；12/4 仍交給兩天未簽的原規則）。
+    function openDateStale(openDate, today) {
+        const open = day(openDate), current = day(today);
+        return !!open && !!current && open < addDays(current, -2);
+    }
+    // 今天之後的下一張單據日期，沿用收送日與收送規則（nextOpenDate）。
+    function nextOpenAfterToday(today, batch, schedules) {
+        const current = day(today);
+        const next = nextOpenDate(current, batch, schedules);
+        if (!(next > current)) throw new Error('下一個收送日沒有晚於今天');
+        return next;
+    }
+    // 現場複點有數字時以複點為準，否則看初點。空白當 0；不是數字則無法判斷。
+    function inventoryQuantity(record) {
+        if (!record || record.item === '_MANUAL_BORDER_') return 0;
+        const raw = record.doubleCount !== undefined && record.doubleCount !== null && String(record.doubleCount).trim() !== ''
+            ? record.doubleCount : record.count;
+        if (raw === undefined || raw === null || String(raw).trim() === '') return 0;
+        const n = Number(String(raw).trim());
+        return Number.isFinite(n) ? n : NaN;
+    }
+    function inventoryHasQuantity(record) {
+        if (!record || record.item === '_MANUAL_BORDER_') return false;
+        const n = inventoryQuantity(record);
+        return !Number.isFinite(n) || n !== 0;
+    }
+    // 品項任一數量欄不是 0，才算物流單真的有貨。純 0 不算。無法解讀的值視為有貨，避免誤推進。
+    function lineQuantity(item) {
+        if (item == null || typeof item !== 'object') {
+            const n = Number(item);
+            return Number.isFinite(n) ? n : NaN;
+        }
+        const values = [item.actualQty, item.originalQty, item.bqQty];
+        let unreadable = false;
+        for (const raw of values) {
+            if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+            const n = Number(raw);
+            if (!Number.isFinite(n)) unreadable = true;
+            else if (n !== 0) return n;
+        }
+        return unreadable ? NaN : 0;
+    }
+    function receiptHasPositiveItem(receipt) {
+        const items = receipt?.items;
+        if (!Array.isArray(items) || !items.length) return false;
+        return items.some(item => {
+            const n = lineQuantity(item);
+            return !Number.isFinite(n) || n !== 0;
+        });
+    }
+    // 老闆改日期、空單自動推進都走這份：開放日換了，第一筆盤點時間必須清掉，撤銷簽名才不會誤判下一批已開始。
+    function replaceOpenDatePatch(newDate, now, reason) {
+        const date = day(newDate);
+        if (!date) throw new Error('日期格式錯誤');
+        return {
+            openDate: date,
+            lockedDate: date,
+            lockedDepartment: '',
+            departmentLockedDates: null,
+            openStartedAt: null,
+            openSetBy: reason || '',
+            needsReview: '',
+            updatedAt: now,
+        };
+    }
+    function entryForBatch(batches, id) {
+        if (!batches) return null;
+        if (Object.prototype.hasOwnProperty.call(batches, id)) return batches[id];
+        const target = norm(id);
+        for (const [storedId, entry] of Object.entries(batches)) {
+            if (norm(storedId) === target) return entry;
+        }
+        return null;
+    }
+    function summaryBatch(id, entry) {
+        const raw = String(id);
+        const splitAt = raw.indexOf('__');
+        const keyFromId = splitAt >= 0 ? raw.slice(0, splitAt) : raw;
+        const deptFromId = splitAt >= 0 ? raw.slice(splitAt + 2) : '';
+        const department = entry && entry.department ? entry.department : deptFromId;
+        return {
+            id: raw,
+            key: entry && entry.key ? entry.key : keyFromId,
+            department,
+            scheduleDepartment: department || '房務',
+        };
+    }
+    // 有盤點部門：master_template 品項經 batchFor 對上的批次（全名相等，半形全形視為同一館）。
+    // 對不上的舊鍵（例如只有「禾寓 餐廳」時的「禾寓」）不可改，並提示改到同全名的部門批次。
+    // 不以字首併客戶：鼎王與鼎王-七賢店、富野與富野汽旅是不同識別；富野汽旅要進富野只走既有的 batchFor。
+    function describeOpenDateBatches(items, schedules, batches) {
+        const real = new Map();
+        for (const row of items || []) {
+            const batch = batchFor(row.baseName, row.deptName, schedules);
+            if (!batch) continue;
+            const id = norm(batch.id);
+            if (!real.has(id)) real.set(id, { batch, hotels: new Set() });
+            if (row.hotel) real.get(id).hotels.add(row.hotel);
+        }
+        const rows = [];
+        for (const group of real.values()) {
+            rows.push({
+                batch: group.batch,
+                hotels: [...group.hotels].sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')),
+                entry: entryForBatch(batches, group.batch.id),
+                editable: true,
+                hint: '',
+            });
+        }
+        const covered = new Set(real.keys());
+        for (const [id, entry] of Object.entries(batches || {})) {
+            if (covered.has(norm(id))) continue;
+            const batch = summaryBatch(id, entry);
+            const suggestions = [...real.values()]
+                .filter(group => group.batch.department && norm(group.batch.key) === norm(batch.key))
+                .sort((a, b) => String(a.batch.department).localeCompare(String(b.batch.department), 'zh-Hant'));
+            const hint = suggestions.length
+                ? '請改 ' + suggestions.map(group => `${group.batch.key}｜${group.batch.department}`).join('、')
+                : '';
+            rows.push({ batch, hotels: [], entry: entry || null, editable: false, hint });
+        }
+        rows.sort((a, b) => Number(!!b.entry?.needsReview) - Number(!!a.entry?.needsReview)
+            || Number(b.editable) - Number(a.editable)
+            || Number(!!b.hotels.length) - Number(!!a.hotels.length)
+            || String(a.batch.id).localeCompare(String(b.batch.id), 'zh-Hant'));
+        return rows;
+    }
+
     const api = {
         TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION, FREE_DATE_HOTELS, LINKED_DEPARTMENTS, linkedBatches, linkedTo,
-        dept, key, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
-        targetDate, nextOpenDate, filled, signed, signatureChange, advancePatch, revertPatch,
-        closeAt, autoCloseDue, closable, summaryEntry, checkWrite,
+        dept, key, norm, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
+        targetDate, nextOpenDate, nextOpenAfterToday, filled, signed, signatureChange, advancePatch, revertPatch,
+        closeAt, autoCloseDue, closable, summaryEntry, checkWrite, taipeiToday, openDateExpired, openDateStale,
+        inventoryQuantity, inventoryHasQuantity, lineQuantity, receiptHasPositiveItem, replaceOpenDatePatch, describeOpenDateBatches,
     };
     root.InventoryOpenDate = api;
     if (typeof module === 'object' && module.exports) module.exports = api;

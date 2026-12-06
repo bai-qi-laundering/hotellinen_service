@@ -86,7 +86,12 @@ export const inventoryOpenDateAutoClose = onSchedule({
     retryCount: 2,
 }, async () => {
     const result = await runAutoClose({ db, logger });
-    logger.info('inventory_auto_close', { closed: result.closed.length, failures: result.failures?.length || 0 });
+    logger.info('inventory_auto_close', {
+        closed: result.closed.length,
+        emptyAdvanced: result.emptyAdvanced?.length || 0,
+        skipped: result.skipped?.length || 0,
+        failures: result.failures?.length || 0,
+    });
     if (result.failures?.length) throw new Error(`有 ${result.failures.length} 個批次自動結單失敗`);
 });
 
