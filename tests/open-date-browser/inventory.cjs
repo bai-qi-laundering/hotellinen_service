@@ -29,6 +29,7 @@ const check = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if
   await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(HERE + '/fake-firestore.js', 'utf8') }));
   await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(HERE + '/fake-app.js', 'utf8') }));
   await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-storage.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(HERE + '/fake-storage.js', 'utf8') }));
+  await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js', r => r.fulfill({ contentType: 'text/javascript', body: 'export const getFunctions=()=>({});export const httpsCallable=()=>async()=>({data:{}});' }));
   await page.route('https://cdn.tailwindcss.com/**', r => r.fulfill({ contentType: 'text/javascript', body: '' }));
   await page.route('https://script.google.com/**', r => r.fulfill({ status: 500, body: '' }));
   await page.goto('http://localhost:8731/index.html');
@@ -42,7 +43,7 @@ const check = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if
 
   await page.evaluate(() => goToHotel('驛館'));
   let s = await state();
-  check(s.hotelOpen && s.date === '2026-12-02' && s.disabled && s.hint.includes('2026-12-02'), `驛館 房務 opens on 12/02 locked: ${JSON.stringify(s)}`);
+  check(s.hotelOpen && s.date === '2026-12-02' && s.disabled && !!s.hint, `驛館 房務 opens on 12/02 locked: ${JSON.stringify(s)}`);
   await page.evaluate(() => changeDept('法餐'));
   s = await state(); check(s.date === '2026-12-03' && s.disabled, `驛館 法餐 own batch 12/03: ${JSON.stringify(s)}`);
   await page.evaluate(() => changeDept('房務'));

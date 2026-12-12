@@ -71,7 +71,7 @@ test('產單專用讀取跳過進行中的舊查詢，斷線時禁止退回本�
  query:()=>({}),collection:()=>({}),where:()=>({}),
  getDocsFromServer:async()=>{server++;throw Error('offline');},
  getDocsFromCache:async()=>{cache++;return {empty:false};},
- withTimeout:promise=>promise,showToast(){},console};
+ withTimeout:promise=>promise,showToast(){},console,viaFirestore:run=>run(),firestoreBroken:error=>/INTERNAL ASSERTION FAILED/.test(String(error?.message||error))};
  vm.createContext(ctx);vm.runInContext(querySource,ctx);
  assert.equal(await ctx.getLogisticsDocsForPeriod('2026-10-01','2026-10-31',true,false), 'stale');
  assert.equal(server,0);

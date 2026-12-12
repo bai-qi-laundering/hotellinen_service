@@ -14,7 +14,7 @@ export const memoryLocalCache = () => ({});
 export const initializeFirestore = () => ({ fake: true });
 export const getFirestore = () => ({ fake: true });
 export const collection = (db, name) => ({ type: 'col', name });
-export const doc = (db, col, id) => ({ type: 'doc', path: `${col}/${id}`, id });
+export const doc = (db, col, id) => id === undefined ? ({ type: 'doc', path: col, id: col.split('/').pop() }) : ({ type: 'doc', path: `${col}/${id}`, id });
 export const where = (f, op, v) => ({ f, op, v });
 export const query = (col, ...wheres) => ({ type: 'query', col: col.name, wheres });
 export const getDoc = async ref => docSnap(ref.path);
