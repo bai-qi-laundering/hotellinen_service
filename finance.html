@@ -521,7 +521,7 @@ import { attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parseP
 import { createFirestoreRepository } from './statement-store.js?v=20261129-funo-kisen';
 import { sheetProfileFor, statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
 import { membersOfStatementTarget, statementSelectionGroups } from './firebase-signature/functions/lib/statement-groups.js?v=20261125-combine';
-import { settlementGroup } from './firebase-signature/functions/lib/auto-close.js?v=20261031-h2o-west';
+import { settlementGroup, pinnedBillingGroup, canonicalHotelKeyword } from './firebase-signature/functions/lib/auto-close.js?v=20261212-pinned';
 import { attributeDriver, isDriverPerformanceExcluded, parseRouteSheet, parseScheduleSheet, planDriverWritebacks, commitDriverWritebacks } from './driver-attribution.js?v=20261113-unsigned-lock';
 
 const firebaseConfig = {
@@ -963,8 +963,10 @@ function renderSettlementGroups() {
     const stored=saved?settlementGroups[h]:undefined;
     const value=settlementGroupOf(h);
     const west=h.includes('H2O') && h.includes('西餐');
-    const source=west?'與 H2O 同一張對帳單':!saved?'舊名單建議，尚未儲存':stored===value?'已儲存':'已改為固定結帳日，請再按儲存';
-    return `<tr class="settlement-hotel-row border-b" data-hotel="${esc(h)}"><td class="p-2 font-bold">${esc(h)}</td><td class="p-2"><select class="settlement-choice border rounded p-2 w-full" data-hotel="${esc(h)}"><option value="" ${!value?'selected':''}>未設定結帳日（不自動產生對帳單）</option><option value="25th" ${value==='25th'?'selected':''}>25 號（上月 26 日～當月 25 日）</option><option value="month" ${value==='month'?'selected':''}>月底（當月 1 日～月底）</option><option value="1st" ${value==='1st'?'selected':''}>1 號（上個曆月，每月 1 日結帳）</option></select></td><td class="p-2 text-slate-500">${source}</td></tr>`;
+    // 程式內固定結帳日的飯店，這裡的設定不會生效；鎖住選單，避免以為改了。
+    const pinned=!west&&!!pinnedBillingGroup(canonicalHotelKeyword(h));
+    const source=west?'與 H2O 同一張對帳單':pinned?'🔒 固定結帳日（寫在程式裡，這裡不能改；要改請聯絡系統維護）':!saved?'舊名單建議，尚未儲存':stored===value?'已儲存':'已改為固定結帳日，請再按儲存';
+    return `<tr class="settlement-hotel-row border-b" data-hotel="${esc(h)}"><td class="p-2 font-bold">${esc(h)}</td><td class="p-2"><select class="settlement-choice border rounded p-2 w-full ${pinned||west?'bg-gray-100 text-gray-500':''}" data-hotel="${esc(h)}" ${pinned||west?'disabled':''}><option value="" ${!value?'selected':''}>未設定結帳日（不自動產生對帳單）</option><option value="25th" ${value==='25th'?'selected':''}>25 號（上月 26 日～當月 25 日）</option><option value="month" ${value==='month'?'selected':''}>月底（當月 1 日～月底）</option><option value="1st" ${value==='1st'?'selected':''}>1 號（上個曆月，每月 1 日結帳）</option></select></td><td class="p-2 text-slate-500">${source}</td></tr>`;
   }).join('') : '<tr><td colspan="3" class="p-4 text-center">本月份沒有實收出貨紀錄的飯店。可切換月份，或手動新增。</td></tr>';
   filterSettlementHotelRows();
 }
@@ -2159,7 +2161,11 @@ async function exportBossExcel() {
         const currentMonthDate = new Date(Number(periods.month.slice(0,4)), Number(periods.month.slice(5,7)) - 1, 1);
         const prevMonthDate = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() - 1, 1);
         const prevMonth = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2,'0')}`;
-        const prevPeriods = buildPeriodsForMonth(prevMonth);
+        // 截至月中某天（例如 12/10）就和上個月同一天（11/10）比；選月底則比上個月整月。上個月沒有這一天時用月底。
+        const prevCutoff = periods.partial
+            ? `${prevMonth}-${String(Math.min(Number(periods.cutoff.slice(8, 10)), new Date(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, 0).getDate())).padStart(2, '0')}`
+            : null;
+        const prevPeriods = buildPeriodsForMonth(prevMonth, prevCutoff);
         const prevDocs = await getLogisticsDocsForPeriod(prevPeriods.queryStart, prevPeriods.queryEnd);
         const prevGroups = summarizeDocsForPeriods(prevDocs, prevPeriods);
         const prevPayable = prevGroups['25th'].final + prevGroups.month.final + (prevGroups['1st']?.final || 0);
