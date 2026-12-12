@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>百麒國際股份有限公司 - 財務多維結帳系統</title>
-<script src="https://cdn.tailwindcss.com"></script>
+<script src="firebase-guard.js?v=20261212-guard"></script><script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -538,6 +538,7 @@ const app = initializeApp(firebaseConfig);
 // 「INTERNAL ASSERTION FAILED: Unexpected state」，之後整頁讀取都失敗，只能重新整理。
 // 讀取一律向 Firebase 伺服器要最新資料；本機暫存只用來加快，不能讓頁面不能用。
 // 萬一 Firebase 連線元件自己壞掉（INTERNAL ASSERTION FAILED），自動換一個新的連線再向伺服器讀一次。
+window.FirebaseGuardSelfHeal = true; // 共用防護（firebase-guard.js）不必重新整理這頁
 let firestoreGeneration = 0;
 function createFinanceDb() {
   const target = firestoreGeneration++ ? initializeApp(firebaseConfig, `finance-firestore-${firestoreGeneration}`) : app;
