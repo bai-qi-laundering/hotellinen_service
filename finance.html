@@ -513,7 +513,7 @@ body { background: white; padding: 0; margin: 0; }
 <script type="module">
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxkUiqCGa85QiI8P91p4DEnd6exOuQ4VnBt4r-hrrQHImE-3Bg0KO3yVR3_EbG5yHovtA/exec";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, getDocs, getDocsFromServer, getDocsFromCache, doc, getDoc, getDocFromServer, setDoc, query, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import { initializeFirestore, memoryLocalCache, collection, getDocs, getDocsFromServer, getDocsFromCache, doc, getDoc, getDocFromServer, setDoc, query, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 import { normalizeItemName, applyFinanceItemNames, legacyDatePrefixes, billingReceiptItems, financeItemSnapshot, orderStatementSnapshot, receiptItemRanks, splitDepartmentLabel } from './logistics-items.js?v=20261129-funo-kisen';
 import { renderStatementHtml, buildStatementWorkbook, statementFileBase, snapshotFromParts } from './statement-case.js?v=20261129-bos22';
 import { sumCustomerReceivables, sumGroupFigures } from './firebase-signature/functions/lib/receivable.js?v=20261031-receivable';
@@ -534,9 +534,15 @@ appId: "1:363844184412:web:66cdd6425d53bde75f3999"
 };
 
 const app = initializeApp(firebaseConfig);
+// 跟盤點、物流、後台頁一樣只放記憶體。瀏覽器本機資料庫（IndexedDB）在 10.13 會出現
+// 「INTERNAL ASSERTION FAILED: Unexpected state」，之後整頁讀取都失敗，只能重新整理。
 const db = initializeFirestore(app, {
-localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})
+localCache: memoryLocalCache(),
+experimentalForceLongPolling: true,
+useFetchStreams: false
 });
+const firestoreErrorText = err => /INTERNAL ASSERTION FAILED/.test(String(err?.message || err))
+  ? '資料庫連線異常，請重新整理頁面後再試。' : (err?.message || String(err));
 const statementRepo = createFirestoreRepository(db, { doc, runTransaction, collection, query, where, getDocFromServer, getDocsFromServer }, localStorage);
 
 // 全域共用變數
@@ -968,7 +974,7 @@ window.refreshSettlementHotels=async()=>{
     settlementActiveMonth=targetMonth;
     renderSettlementGroups();
     status.textContent=`✅ 截至 ${periods.cutoff} 有實收紀錄的飯店 ${active.size} 間；無紀錄的已隱藏，原設定仍保留。`;
-  } catch(err){status.textContent='飯店名單更新失敗：'+err.message;}
+  } catch(err){status.textContent='飯店名單更新失敗：'+firestoreErrorText(err);}
   finally { settlementHotelsLoading=false; }
 };
 window.saveSettlementGroups=async()=>{

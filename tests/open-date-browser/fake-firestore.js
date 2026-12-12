@@ -21,6 +21,7 @@ export const getDoc = async ref => docSnap(ref.path);
 export const getDocFromServer = getDoc;
 export const getDocs = async q => querySnap(q.type === 'col' ? { col: q.name, wheres: [] } : q);
 export const getDocsFromServer = getDocs;
+export const getDocsFromCache = getDocs;
 export const setDoc = async (ref, data, opts) => { write(ref.path, data, opts); emit(); };
 export const addDoc = async (col, data) => { write(`${col.name}/auto${Math.random()}`, data); emit(); };
 export const deleteDoc = async ref => { store.delete(ref.path); emit(); };
