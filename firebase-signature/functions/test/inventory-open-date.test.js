@@ -310,7 +310,7 @@ test('targetDate matches the inventory page schedule calculation', () => {
     const start = html.indexOf('        function normalizeScheduleName');
     const end = html.indexOf('        let hotelPress = null;', start);
     const context = vm.createContext({
-        window: { SendwashCore: { deliveryStep: O.deliveryStep } }, document: {}, openBatchFor: () => null,
+        window: { SendwashCore: { deliveryStep: O.deliveryStep, isSameDay: O.isSameDayRule } }, document: {}, openBatchFor: () => null,
         deliverySchedules: schedules.map(r => ({ ...r, days: O.parseDays(r.days) })),
         todayHotels: O.TODAY_HOTELS, yesterdayHotels: O.YESTERDAY_HOTELS, xidasiDateLock: '', xidasiSelectedDate: '',
         hotelStructure: {}, activeBatchFor: () => null,

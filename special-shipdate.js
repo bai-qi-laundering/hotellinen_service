@@ -1,10 +1,13 @@
 // 出貨單日期 for 特處.
 // (1) a 收送日設定 row whose 部門 is 特處
-// (2) otherwise any row for that hotel, using 收件後的下一個收送日
+// (2) otherwise any row for that hotel
+//     - 收件後的下一個收送日: the next delivery day after the office date
+//     - 當日打單: the office submission date itself (固定收送日 is optional and ignored)
 // (3) otherwise the same fallback as index.html getTargetDateStr
 //     (same-day list, 捷中正 previous day, everyone else next day)
 // Fixed delivery days start searching the day AFTER the office submission date.
 // The office submission date itself is never used, even when it is a delivery weekday.
+// Exception: a 當日打單 row always uses the office submission date.
 
 import { formatMd } from './special-time.js';
 
@@ -82,6 +85,13 @@ function nextDeliveryDate(iso, days) {
     return null;
 }
 
+export const NEXT_DAY_RULE = '收件後的下一個收送日';
+export const SAME_DAY_RULE = '當日打單';
+
+export function isSameDayRule(rule) {
+    return normalizeName(rule) === SAME_DAY_RULE;
+}
+
 function usableRows(schedules) {
     if (!Array.isArray(schedules)) return [];
     const rows = [];
@@ -90,10 +100,15 @@ function usableRows(schedules) {
         const department = String(row?.department || '').trim();
         const rule = String(row?.rule || '').trim();
         if (!hotel || !department) continue;
-        if (rule && rule !== '收件後的下一個收送日') continue;
+        // 當日打單 needs no weekdays. Unreadable weekdays on such a row are ignored, not an error.
+        if (isSameDayRule(rule)) {
+            rows.push({ hotel, department, days: parseDeliveryDays(row.days) || [], rule: SAME_DAY_RULE });
+            continue;
+        }
+        if (rule && rule !== NEXT_DAY_RULE) continue;
         const days = parseDeliveryDays(row.days);
         if (!days || !days.length) continue;
-        rows.push({ hotel, department, days, rule: '收件後的下一個收送日' });
+        rows.push({ hotel, department, days, rule: NEXT_DAY_RULE });
     }
     return rows;
 }
@@ -117,6 +132,10 @@ export function computeShipDate(hotel, officeDate, schedules) {
     const rows = usableRows(schedules).filter(row => normalizeName(row.hotel) === normalizeName(name));
     const special = rows.find(row => isSpecialDept(row.department));
     const chosen = special || rows[0];
+    if (chosen && chosen.rule === SAME_DAY_RULE) {
+        const who = special ? '特處' : chosen.department;
+        return { shipDate: officeDate, shipRule: ('收送日設定・' + who + '・當日打單'), step: special ? 1 : 2 };
+    }
     if (chosen) {
         const shipDate = nextDeliveryDate(officeDate, chosen.days);
         if (shipDate) {
