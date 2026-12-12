@@ -513,7 +513,7 @@ body { background: white; padding: 0; margin: 0; }
 <script type="module">
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxkUiqCGa85QiI8P91p4DEnd6exOuQ4VnBt4r-hrrQHImE-3Bg0KO3yVR3_EbG5yHovtA/exec";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-import { initializeFirestore, memoryLocalCache, collection, getDocs, getDocsFromServer, getDocsFromCache, doc, getDoc, getDocFromServer, setDoc, query, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import { initializeFirestore, memoryLocalCache, collection, getDocs, getDocsFromServer as fsGetDocsFromServer, getDocsFromCache, doc, getDocFromServer as fsGetDocFromServer, setDoc as fsSetDoc, query, where, runTransaction as fsRunTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 import { normalizeItemName, applyFinanceItemNames, legacyDatePrefixes, billingReceiptItems, financeItemSnapshot, orderStatementSnapshot, receiptItemRanks, splitDepartmentLabel } from './logistics-items.js?v=20261129-funo-kisen';
 import { renderStatementHtml, buildStatementWorkbook, statementFileBase, snapshotFromParts } from './statement-case.js?v=20261129-bos22';
 import { sumCustomerReceivables, sumGroupFigures } from './firebase-signature/functions/lib/receivable.js?v=20261031-receivable';
@@ -536,14 +536,41 @@ appId: "1:363844184412:web:66cdd6425d53bde75f3999"
 const app = initializeApp(firebaseConfig);
 // 跟盤點、物流、後台頁一樣只放記憶體。瀏覽器本機資料庫（IndexedDB）在 10.13 會出現
 // 「INTERNAL ASSERTION FAILED: Unexpected state」，之後整頁讀取都失敗，只能重新整理。
-const db = initializeFirestore(app, {
-localCache: memoryLocalCache(),
-experimentalForceLongPolling: true,
-useFetchStreams: false
-});
-const firestoreErrorText = err => /INTERNAL ASSERTION FAILED/.test(String(err?.message || err))
-  ? '資料庫連線異常，請重新整理頁面後再試。' : (err?.message || String(err));
-const statementRepo = createFirestoreRepository(db, { doc, runTransaction, collection, query, where, getDocFromServer, getDocsFromServer }, localStorage);
+// 讀取一律向 Firebase 伺服器要最新資料；本機暫存只用來加快，不能讓頁面不能用。
+// 萬一 Firebase 連線元件自己壞掉（INTERNAL ASSERTION FAILED），自動換一個新的連線再向伺服器讀一次。
+let firestoreGeneration = 0;
+function createFinanceDb() {
+  const target = firestoreGeneration++ ? initializeApp(firebaseConfig, `finance-firestore-${firestoreGeneration}`) : app;
+  return initializeFirestore(target, { localCache: memoryLocalCache(), experimentalForceLongPolling: true, useFetchStreams: false });
+}
+let db = createFinanceDb();
+const firestoreBroken = err => /INTERNAL ASSERTION FAILED/.test(String(err?.message || err));
+const firestoreOffline = err => !navigator.onLine || ['unavailable', 'deadline-exceeded'].includes(err?.code) ||
+  /client is offline|Failed to fetch|NetworkError|network error|Could not reach Cloud Firestore/i.test(String(err?.message || err));
+const firestoreErrorText = err => firestoreBroken(err) ? '資料庫連線元件異常，已自動重新連線，請再試一次。'
+  : firestoreOffline(err) ? '連不上 Firebase，請確認網路後再試。' : (err?.message || String(err));
+async function viaFirestore(run) {
+  try { return await run(); }
+  catch (err) {
+    if (!firestoreBroken(err)) throw err;
+    console.warn('Firestore 連線元件異常，重新建立連線', err);
+    window.__reconnects = (window.__reconnects || 0) + 1;
+    db = createFinanceDb();
+    statementRepo = createStatementRepo();
+    return run();
+  }
+}
+// 文件讀寫：用路徑在目前的連線上重建，壞掉換新連線後也能重試。
+const getDoc = ref => viaFirestore(() => fsGetDocFromServer(doc(db, ref.path)));
+const getDocFromServer = getDoc;
+const setDoc = (ref, data, options) => viaFirestore(() => options ? fsSetDoc(doc(db, ref.path), data, options) : fsSetDoc(doc(db, ref.path), data));
+// 交易內的文件都在交易函式裡用目前的 db 建立，所以可以整個重跑。
+const runTransaction = (_db, fn) => viaFirestore(() => fsRunTransaction(db, fn));
+const getDocsFromServer = q => fsGetDocsFromServer(q);
+function createStatementRepo() {
+  return createFirestoreRepository(db, { doc, runTransaction: fsRunTransaction, collection, query, where, getDocFromServer: fsGetDocFromServer, getDocsFromServer: fsGetDocsFromServer }, localStorage);
+}
+let statementRepo = createStatementRepo();
 
 // 全域共用變數
 let rawLogisticsData = []; 
@@ -713,7 +740,7 @@ async function persistPricingRules() {
     writeLocalJson(LOCAL_CACHE_KEYS.pricingRules, {at:Date.now(), data:pricingRules});
     status.textContent='✅ 規則已儲存；請重新載入明細／業績，使新設定套用到當期資料。';
     renderPricingRules();
-  } catch(err) { status.textContent='❌ 儲存失敗：'+err.message; await ensurePricingRules(true); }
+  } catch(err) { status.textContent='❌ 儲存失敗：'+firestoreErrorText(err); await ensurePricingRules(true); }
 }
 let pricingActiveHotels = new Set();
 let pricingActivePeriod = '';
@@ -768,7 +795,7 @@ async function refreshPricingActiveHotels() {
     if (request !== pricingActiveRequest) return;
     pricingActivePeriod = '';
     renderPricingRules();
-    status.textContent = `❌ 飯店名單載入失敗：${err.message}`;
+    status.textContent = `❌ 飯店名單載入失敗：${firestoreErrorText(err)}`;
   }
 }
 function pricingHotelNames() {
@@ -876,8 +903,8 @@ async function ensureEffectivePrices(force=false) {
     catch (err) {
         const kept = effectivePriceRules.length > 0;
         setPriceAlert(kept
-            ? `Firebase 生效價格連線失敗（${err.message}）。已沿用上次成功的價格，沒有改以 0 元計算。`
-            : `Firebase 生效價格讀取失敗（${err.message}）。尚不能確認單價，請按重試。`, true, true);
+            ? `Firebase 生效價格連線失敗（${firestoreErrorText(err)}）。已沿用上次成功的價格，沒有改以 0 元計算。`
+            : `Firebase 生效價格讀取失敗（${firestoreErrorText(err)}）。尚不能確認單價，請按重試。`, true, true);
         console.warn('Firebase 生效價格讀取失敗', err);
     }
     finally { effectivePricesPending=null; }
@@ -992,7 +1019,7 @@ window.saveSettlementGroups=async()=>{
     }
     await setDoc(SETTLEMENT_REF,{groups:updated,updatedAt:new Date().toISOString()});
     settlementGroups=updated;renderSettlementGroups();status.textContent='✅ 飯店結帳日已儲存。重新載入業績即可依設定計算。';
-  } catch(err){status.textContent='❌ 儲存失敗：'+err.message;}
+  } catch(err){status.textContent='❌ 儲存失敗：'+firestoreErrorText(err);}
 };
 function getBossPeriods() {
   const value=document.getElementById('bossTargetMonth').value;
@@ -1277,7 +1304,7 @@ async function saveFinanceChanges() {
         return true;
     } catch (err) {
         console.error("批次儲存失敗:", err);
-        alert("儲存未全部完成，請保留修改並重試：" + err.message);
+        alert("儲存未全部完成，請保留修改並重試：" +firestoreErrorText(err));
         btn.innerHTML = `💾 批次儲存失敗 (點擊重試)`;
         btn.disabled = false;
         return false;
@@ -1574,7 +1601,7 @@ async function getLogisticsDocsForPeriod(startDate, endDate, force = false, requ
     if (!requireServer && cached && (cached.promise || (!force && Date.now() - cached.fetchedAt < LOGISTICS_CACHE_MS))) return cached.promise || cached.docs;
     const staleDocs = cached?.docs || null;
     let usedPersistentCache = false;
-    const promise = (async () => {
+    const promise = viaFirestore(async () => {
         await ensureLogisticsItemOrder();
         const hotelNames = selectedHotels ? [...new Set(selectedHotels.flatMap(label => {
             const parts = splitDepartmentLabel(logisticsMasterItems, label);
@@ -1586,7 +1613,8 @@ async function getLogisticsDocsForPeriod(startDate, endDate, force = false, requ
         try {
             snapshots = await withTimeout(Promise.all(dateQueries.map(q => getDocsFromServer(q))), 15000, '物流明細');
         } catch (serverError) {
-            if (requireServer) throw serverError;
+            // 連線元件壞掉時不讀暫存，交給 viaFirestore 換新連線再向伺服器讀一次。
+            if (requireServer || firestoreBroken(serverError)) throw serverError;
             try {
                 const cachedSnapshots = await Promise.all(dateQueries.map(q => getDocsFromCache(q)));
                 if (!cachedSnapshots.some(snap => !snap.empty)) throw serverError;
@@ -1605,7 +1633,7 @@ async function getLogisticsDocsForPeriod(startDate, endDate, force = false, requ
         const folded = FlowerReceipts.collapse(docs);
         showFlowerQuantityWarnings();
         return folded;
-    })();
+    });
     logisticsPeriodCache.set(key, {promise, fetchedAt:0, docs:null});
     if (logisticsPeriodCache.size > 8) {
         const removable = [...logisticsPeriodCache.entries()]
@@ -1690,7 +1718,7 @@ container.innerHTML = Array.from(hotels).sort().map(h => `
 filterCheckboxes();
 
 } catch (e) {
-container.innerHTML = `<div class="text-red-500 font-bold p-2 bg-red-50 rounded">載入失敗: ${e.message}</div>`;
+container.innerHTML = `<div class="text-red-500 font-bold p-2 bg-red-50 rounded">載入失敗: ${firestoreErrorText(e)}</div>`;
 }
 }
 
@@ -1900,7 +1928,7 @@ async function loadFinanceData() {
         const missingPrices = rawLogisticsData.filter(r => reportRecordPrice(r) === null).length;
         if (missingPrices) setPriceAlert(`有 ${missingPrices} 筆單價尚未取得。這些列沒有用 0 元計算，請按「重試讀取價格」。`, true, true);
     } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="5" class="text-red-500 font-bold text-center py-10">${e.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="text-red-500 font-bold text-center py-10">${firestoreErrorText(e)}</td></tr>`;
     } finally {
         btn.innerHTML = `🔄 載入/更新明細`; btn.disabled = false;
     }
@@ -2048,7 +2076,7 @@ async function loadBossData() {
     } catch (err) {
         currentBossGroups = null; currentBossData = [];
         content.classList.add('hidden'); exportBtn.classList.add('hidden'); emptyState.classList.remove('hidden');
-        alert('業績載入失敗：' + err.message);
+        alert('業績載入失敗：' +firestoreErrorText(err));
     } finally { btn.disabled = false; btn.textContent = '▶ 重新載入兩組業績'; }
 }
 
@@ -2270,7 +2298,7 @@ async function exportBossExcel() {
         XLSX.writeFile(wb,`百麒業績對照表_${periods.month.replace(/-/g,'')}.xlsx`);
     } catch (err) {
         console.error(err);
-        alert('匯出業績 Excel 失敗：' + err.message);
+        alert('匯出業績 Excel 失敗：' +firestoreErrorText(err));
     } finally {
         if (exportBtn) { exportBtn.disabled = false; exportBtn.innerHTML = '⬇️ 匯出業績 Excel'; }
     }
@@ -2356,9 +2384,9 @@ async function refreshInvoiceClientsFromSheet(force=false) {
             const selected = getEffectiveProfileCompanyKey();
             const cached = selected ? resolveClientProfile(selected) : null;
             if (cached && (cached.name || cached.taxId)) {
-                setInvoiceClientInfo(`⚠️ 最新同步失敗（${err.message}），目前顯示上次保存的客戶資料，請核對抬頭和統編。`, true);
+                setInvoiceClientInfo(`⚠️ 最新同步失敗（${firestoreErrorText(err)}），目前顯示上次保存的客戶資料，請核對抬頭和統編。`, true);
             } else {
-                setInvoiceClientInfo(`❌ 抬頭及統編尚未取得：${err.message}。您可按「重新讀取」或直接在下方欄位手動輸入抬頭與統編。`, true);
+                setInvoiceClientInfo(`❌ 抬頭及統編尚未取得：${firestoreErrorText(err)}。您可按「重新讀取」或直接在下方欄位手動輸入抬頭與統編。`, true);
             }
             return false;
         }
@@ -2876,7 +2904,7 @@ currentUnassignedStats.details.push(detailObj);
 if (missingDriverPrices) setPriceAlert(`司機業績有 ${missingDriverPrices} 筆單價尚未取得，沒有用 0 元計算。請按「重試讀取價格」。`, true, true);
 renderDriverCards();
 } catch (e) {
-alert("計算失敗: " + e.message);
+alert("計算失敗: " +firestoreErrorText(e));
 } finally {
 btn.innerHTML = `▶ 開始計算業績`; btn.disabled = false;
 }
