@@ -92,12 +92,15 @@
         if (value === '收件後的下一個收送日') return 1;
         return /^收件後(?:的)?(?:第|下)(?:2|二|兩)個(?:收送日|工作日)$/.test(value) ? 2 : 0;
     }
+    // 「當日打單」：單據日期就是打單當天（與 TODAY_HOTELS 同日飯店相同），固定收送日可以不填。
+    const isSameDayRule = rule => norm(rule) === '當日打單';
     // 與盤點頁 getTargetDateStr(…, ignoreBatchState=true) 相同：refDate 當天盤點應寫入哪一天的單據。
     function targetDate(batch, refDate, schedules) {
         const ref = day(refDate);
         if (!ref) throw new Error('日期格式錯誤');
         if (batch.key === '喜達絲') return addDays(ref, 1);
         const row = scheduleRow(schedules, batch.key, batch.scheduleDepartment);
+        if (row && isSameDayRule(row.rule)) return ref;
         const days = row ? parseDays(row.days) : [], step = row ? deliveryStep(row.rule) : 0;
         if (days.length && step) {
             let matched = 0;
@@ -236,6 +239,7 @@
         const current = day(today);
         if (!current) throw new Error('日期格式錯誤');
         const row = scheduleRow(schedules, batch.key, batch.scheduleDepartment);
+        if (row && isSameDayRule(row.rule)) return current;
         const days = row ? parseDays(row.days) : [];
         const step = row ? deliveryStep(row.rule) : 0;
         if (days.length && step) {
@@ -378,7 +382,7 @@
 
     const api = {
         TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION, FREE_DATE_HOTELS, LINKED_DEPARTMENTS, linkedBatches, linkedTo,
-        dept, key, norm, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep,
+        dept, key, norm, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep, isSameDayRule,
         targetDate, nextOpenDate, nextOpenAfterToday, nextDeliveryOnOrAfter, advanceTarget, filled, signed, signatureChange, advancePatch, revertPatch,
         closeAt, autoCloseDue, closable, summaryEntry, checkWrite, taipeiToday, openDateExpired, openDateStale,
         inventoryQuantity, inventoryHasQuantity, lineQuantity, receiptHasPositiveItem, replaceOpenDatePatch, describeOpenDateBatches,

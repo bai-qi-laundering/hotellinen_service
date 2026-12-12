@@ -101,3 +101,18 @@ npx --yes firebase-tools@latest functions:log --only inventoryOpenDateAutoClose 
 ## Firestore 安全規則
 
 這次沒有改安全規則。盤點頁和老闆頁沒有登入，安全規則分不出老闆和現場，所以日期檢查放在盤點存檔的交易裡：寫入前讀批次狀態，日期不等於開放日期就拒絕。
+
+## 收送日設定的「當日打單」規則
+
+收送日設定（Google 試算表分頁）的「打單日期規則」欄現在有三個選項（下拉選單）：
+
+- 收件後的下一個收送日（空白也視為這個）：單據日期 = 打單日之後的下一個固定收送日。
+- 收件後第二個收送日：同上，取第二個。
+- 當日打單：單據日期 = 打單當天，不找收送日。「固定收送日」欄可以空白；若有填，會被忽略（今天不是收送日也照用今天）。
+
+各處的處理：
+
+- 特處出貨單（special-shipdate.js）：特處列優先，其次同飯店的其他部門列；當日打單 → 出貨日 = 打單日，標籤「收送日設定・特處・當日打單」。
+- 洗滌回報頁（sendwash-core.js）、盤點頁（index.html getTargetDateStr）、盤點共用函式（lib/inventory-open-date.js）：當日打單 = 當天，與歐遊／H2O／花季等同日飯店相同。
+- 盤點開放日的「下一個日期」一律是上一個日期 +1，與規則無關，所以 Cloud Functions 不需要重新部署（行為不變）。
+- Apps Script 的 baiqiReadDeliverySchedules 要先更新（見 docs/delivery-schedule-second-day.gs），否則「更新設定」會因為規則不支援而失敗。
