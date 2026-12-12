@@ -325,30 +325,32 @@ test('the 1st bills the previous calendar month, including 鼎王 departments, a
     assert.ok(!hotels.includes('麥當勞'));
 });
 
-test('歐遊 and 捷中正 bill on the 1st, not again at month end', () => {
+test('預設結帳日只在沒有設定時使用；財務頁的設定優先，每家都能改', () => {
     assert.equal(settlementGroup('歐遊', {}), '1st');
     assert.equal(settlementGroup('捷中正', {}), '1st');
-    assert.equal(settlementGroup('歐遊', { 歐遊: 'month' }), '1st');
-    assert.equal(settlementGroup('捷中正', { 捷中正: '25th' }), '1st');
-    assert.equal(settlementGroup('歐遊 房務', { 歐遊: 'month' }), '1st');
+    assert.equal(settlementGroup('歐遊', { 歐遊: 'month' }), 'month');
+    assert.equal(settlementGroup('捷中正', { 捷中正: '25th' }), '25th');
+    assert.equal(settlementGroup('歐遊 房務', { 歐遊: 'month' }), 'month');
+    assert.equal(settlementGroup('歐遊 房務', { 歐遊: 'month', '歐遊 房務': '25th' }), '25th');
     assert.equal(settlementGroup('捷中正 特處', {}), '1st');
     assert.equal(settlementGroup('捷站前', {}), 'month');
     assert.equal(settlementGroup('比歐', {}), 'month');
     assert.equal(settlementGroup('鉑麗', {}), 'month');
-    assert.equal(settlementGroup('歐遊', { 歐遊: '' }), '1st');
+    assert.equal(settlementGroup('歐遊', { 歐遊: '' }), '');
     assert.equal(settlementGroup('H2O 西餐', { 'H2O 西餐': 'month' }), '25th');
     assert.equal(settlementGroup('H2O西餐', {}), '25th');
-    assert.equal(settlementGroup('H2O', { H2O: 'month' }), '25th');
+    assert.equal(settlementGroup('H2O', { H2O: 'month' }), 'month');
+    assert.equal(settlementGroup('H2O 西餐', { H2O: 'month', 'H2O 西餐': '25th' }), 'month');
     assert.equal(settlementGroup('H2O 房務', {}), '25th');
-    assert.equal(settlementGroup('天慕', { 天幕: '1st' }), '25th');
+    assert.equal(settlementGroup('天慕', { 天幕: '1st' }), '1st');
     assert.equal(settlementGroup('天幕', {}), '25th');
-    assert.equal(settlementGroup('鉑麗', { 鉑麗: '25th' }), 'month');
-    assert.equal(settlementGroup('雅樂', { 雅樂: '' }), 'month');
-    assert.equal(settlementGroup('雅樂十刻', { 雅樂十刻: '25th' }), 'month');
+    assert.equal(settlementGroup('鉑麗', { 鉑麗: '25th' }), '25th');
+    assert.equal(settlementGroup('雅樂', { 雅樂: '' }), '');
+    assert.equal(settlementGroup('雅樂十刻', { 雅樂十刻: '25th' }), '25th');
     assert.equal(settlementGroup('雅樂廚苑', {}), 'month');
-    assert.equal(settlementGroup('鴨點棧明誠', { 鴨點棧明誠: '1st' }), 'month');
+    assert.equal(settlementGroup('鴨點棧明誠', { 鴨點棧明誠: '1st' }), '1st');
     assert.equal(settlementGroup('鴨點棧華夏', {}), 'month');
-    assert.equal(settlementGroup('鴨點棧-明誠', { '鴨點棧-明誠': '' }), 'month');
+    assert.equal(settlementGroup('鴨點棧-明誠', { '鴨點棧-明誠': '' }), '');
     assert.equal(settlementGroup('承億', {}), '25th');
     assert.equal(settlementGroup('富野', {}), '25th');
     assert.equal(settlementGroup('富野 回洗', {}), '25th');
@@ -358,14 +360,17 @@ test('歐遊 and 捷中正 bill on the 1st, not again at month end', () => {
     assert.equal(settlementGroup('日航休閒中心', {}), 'month');
     assert.equal(settlementGroup('承億藝術', {}), '');
     assert.equal(settlementGroup('巨蛋一般', {}), '');
-    assert.deepEqual(closingPeriod('雅樂十刻', '2026-10-31', { 雅樂十刻: '25th' }), { startDate: '2026-10-01', endDate: '2026-10-31' });
+    assert.equal(closingPeriod('雅樂十刻', '2026-10-31', { 雅樂十刻: '25th' }), null);
+    assert.deepEqual(closingPeriod('雅樂十刻', '2026-10-25', { 雅樂十刻: '25th' }), { startDate: '2026-09-26', endDate: '2026-10-25' });
     assert.equal(closingPeriod('鴨點棧華夏', '2026-11-01', {}), null);
-    assert.deepEqual(dueHotelKeywords(['H2O', 'H2O 西餐', '鉑麗'], { 'H2O 西餐': 'month', H2O: 'month', 鉑麗: '25th' }, '25th'), ['H2O']);
-    assert.deepEqual(dueHotelKeywords(['H2O', 'H2O 西餐', '鉑麗'], { 'H2O 西餐': 'month', H2O: 'month', 鉑麗: '25th' }, 'month'), ['鉑麗']);
-    assert.deepEqual(dueHotelKeywords(['歐遊', '捷中正', '捷站前', '鉑麗'], { 歐遊: 'month', 捷中正: '25th' }, 'month'), ['捷站前', '鉑麗']);
-    assert.deepEqual(dueHotelKeywords(['歐遊', '捷中正', '捷站前'], { 歐遊: 'month', 捷中正: 'month' }, '1st'), ['捷中正', '歐遊']);
-    assert.equal(closingPeriod('歐遊', '2026-10-31', { 歐遊: 'month' }), null);
-    assert.deepEqual(closingPeriod('捷中正', '2026-11-01', { 捷中正: 'month' }), { startDate: '2026-10-01', endDate: '2026-10-31' });
+    assert.deepEqual(dueHotelKeywords(['H2O', 'H2O 西餐', '鉑麗'], { 'H2O 西餐': 'month', H2O: 'month', 鉑麗: '25th' }, '25th'), ['鉑麗']);
+    assert.deepEqual(dueHotelKeywords(['H2O', 'H2O 西餐', '鉑麗'], { 'H2O 西餐': 'month', H2O: 'month', 鉑麗: '25th' }, 'month'), ['H2O']);
+    assert.deepEqual(dueHotelKeywords(['歐遊', '捷中正', '捷站前', '鉑麗'], { 歐遊: 'month', 捷中正: '25th' }, 'month'), ['捷站前', '鉑麗', '歐遊']);
+    assert.deepEqual(dueHotelKeywords(['歐遊', '捷中正', '捷站前'], { 歐遊: 'month', 捷中正: 'month' }, '1st'), []);
+    assert.deepEqual(dueHotelKeywords(['歐遊', '捷中正', '捷站前'], {}, '1st'), ['捷中正', '歐遊']);
+    assert.deepEqual(closingPeriod('歐遊', '2026-10-31', { 歐遊: 'month' }), { startDate: '2026-10-01', endDate: '2026-10-31' });
+    assert.equal(closingPeriod('捷中正', '2026-11-01', { 捷中正: 'month' }), null);
+    assert.deepEqual(closingPeriod('捷中正', '2026-11-01', {}), { startDate: '2026-10-01', endDate: '2026-10-31' });
 });
 
 test('天慕 inherits the saved 天幕 group, 鉑麗 closes at month end, and H2O 西餐 stays on the H2O bill', () => {

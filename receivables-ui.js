@@ -1,6 +1,6 @@
 import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manual-invoice';
 import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-issuer-sheet';
-import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261202-website-invoice';
+import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261212-editable';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
 import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';

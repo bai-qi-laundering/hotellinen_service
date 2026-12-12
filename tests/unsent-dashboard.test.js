@@ -21,11 +21,12 @@ test('dashboard grouping matches the billing function, including 天幕 and 1號
         assert.equal(settlementGroupOf(name, {}), settlementGroup(name, {}));
         assert.equal(settlementGroupOf(name, { 天幕: '25th' }), settlementGroup(name, { 天幕: '25th' }));
     }
-    assert.equal(settlementGroupOf('天慕', { 天幕: '1st' }), '25th');
-    assert.equal(settlementGroup('天慕', { 天幕: '1st' }), '25th');
+    assert.equal(settlementGroupOf('天慕', { 天幕: '1st' }), '1st');
+    assert.equal(settlementGroup('天慕', { 天幕: '1st' }), '1st');
     assert.equal(settlementGroupOf('H2O 西餐', { 'H2O 西餐': 'month' }), '25th');
-    assert.equal(settlementGroupOf('鉑麗', { 鉑麗: '25th' }), 'month');
-    assert.equal(settlementGroupOf('歐遊', { 歐遊: 'month' }), '1st');
+    assert.equal(settlementGroupOf('鉑麗', { 鉑麗: '25th' }), '25th');
+    assert.equal(settlementGroupOf('歐遊', { 歐遊: 'month' }), 'month');
+    assert.equal(settlementGroupOf('歐遊', {}), '1st');
     assert.equal(settlementGroupOf('文旅', { 文旅: '' }), '');
 });
 
@@ -224,14 +225,15 @@ test('良一 and 良西 share one unsent row under 良西+良一', () => {
 });
 
 test('歐遊 and 捷中正 show on the 1st card under the logistics name', () => {
-    assert.equal(settlementGroupOf('歐遊', { 歐遊: 'month' }), '1st');
-    assert.equal(settlementGroupOf('捷中正', { 捷中正: '25th' }), '1st');
+    assert.equal(settlementGroupOf('歐遊', {}), '1st');
+    assert.equal(settlementGroupOf('捷中正', {}), '1st');
+    assert.equal(settlementGroupOf('歐遊', { 歐遊: 'month' }), 'month');
     assert.equal(settlementGroupOf('捷站前', { 捷站前: 'month' }), 'month');
     const board = buildUnsentBoard({
         today: '2026-11-01',
         baseNames: ['歐遊', '捷中正', '捷站前'],
         items: [{ baseName: '歐遊', hotel: '歐遊 房務' }, { baseName: '捷中正', hotel: '捷中正 房務' }],
-        groups: { 歐遊: 'month', 捷中正: '25th', 捷站前: 'month' },
+        groups: { 捷站前: 'month' },
         cases: [{
             customerKey: '歐遊',
             customerName: '歐遊國際大飯店股份有限公司',
@@ -251,7 +253,7 @@ test('歐遊 and 捷中正 show on the 1st card under the logistics name', () =>
         today: '2026-10-31',
         baseNames: ['H2O', 'H2O 西餐'],
         items: [{ baseName: 'H2O', hotel: 'H2O 西餐' }, { baseName: 'H2O', hotel: 'H2O 房務' }],
-        groups: { 'H2O 西餐': 'month', H2O: 'month' },
+        groups: { 'H2O 西餐': 'month' },
         cases: [bill('H2O', '2026-09-26', '2026-10-25', { invoiceStatus: 'ready', versions: [{ version: 1, sentAt: '2026-10-25T01:00:00.000Z' }] })],
     });
     const day25 = west.groups.find(item => item.id === '25th');

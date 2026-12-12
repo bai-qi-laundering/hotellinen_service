@@ -40,7 +40,7 @@ function assignedGroup(name, groups) {
  }
  return {set:false, value:''};
 }
-// 較長的名稱放前面。H2O 西餐是 H2O 的西餐部門，不是另一間飯店。
+// 預設結帳日：財務頁沒有設定時才用。較長的名稱放前面。H2O 西餐是 H2O 的西餐部門，不是另一間飯店。
 const pinnedBillingGroups = [
  ['H2O 西餐', '25th'],
  ['捷中正', '1st'],
@@ -82,10 +82,19 @@ export function settlementGroup(hotel, groups={}) {
  const name=String(hotel||'').trim();
  if(!name) return '';
  const key=canonicalHotelKeyword(name);
- const pinned=pinnedBillingGroup(key);
- if (pinned) return pinned;
+ // H2O 西餐在 H2O 那張對帳單上，結帳日永遠跟著 H2O。
+ if (key.includes('H2O') && key.includes('西餐')) return settlementGroup('H2O', groups);
+ // 財務頁「飯店結帳日管理」存的設定優先；部門沒單獨設定時沿用飯店主名稱的設定。
  const saved=assignedGroup(name, groups);
  if(saved.set) return saved.value;
+ const mainName=name.split(/[\s　]+/)[0];
+ if(mainName && mainName!==name){
+  const inherited=assignedGroup(mainName, groups);
+  if(inherited.set) return inherited.value;
+ }
+ // 沒有設定時，固定名單只當預設值。
+ const pinned=pinnedBillingGroup(key);
+ if (pinned) return pinned;
  const parent=globalThis.FlowerBranch?.statementParent?.(key);
  const folded=parent||key;
  const owns=label=>billingLabelOwns(folded, label)||billingLabelOwns(key, label);

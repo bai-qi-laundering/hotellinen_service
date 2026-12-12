@@ -3,7 +3,7 @@
 // 發票看同一份案件的 invoiceStatus／invoiceRecord／invoicedVersion（貨款登記）。
 // 不聽即時更新，也不掃整份對帳單或出貨紀錄。
 
-import { settlementGroup, statementHotelKey } from './firebase-signature/functions/lib/auto-close.js';
+import { settlementGroup, statementHotelKey } from './firebase-signature/functions/lib/auto-close.js?v=20261212-editable';
 import { statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
 import { accountKeyForCustomer, isCombinedAccountKey } from './firebase-signature/functions/lib/statement-groups.js?v=20261125-combine';
 
@@ -25,6 +25,8 @@ const DEPARTMENT_PARENTS = new Set(['鼎王']);
 export function settlementGroupOf(hotel, groups = {}) {
     const canonical=boardHotelKey(hotel), normalized={};
     for(const [name,value] of Object.entries(groups)) {
+        // H2O 西餐跟著 H2O 的結帳日；它自己的舊設定不能改到 H2O。
+        if(String(name).includes('H2O')&&String(name).includes('西餐'))continue;
         const key=boardHotelKey(name);
         if(!Object.hasOwn(normalized,key)||name===key)normalized[key]=value;
     }

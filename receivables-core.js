@@ -1,5 +1,5 @@
 import { payableAmount } from './statement-case.js';
-import { settlementGroup } from './firebase-signature/functions/lib/auto-close.js';
+import { settlementGroup } from './firebase-signature/functions/lib/auto-close.js?v=20261212-editable';
 import { isCombinedAccountKey } from './firebase-signature/functions/lib/statement-groups.js';
 
 
