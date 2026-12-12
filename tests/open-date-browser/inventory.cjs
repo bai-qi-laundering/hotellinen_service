@@ -29,7 +29,7 @@ const check = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if
   await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(HERE + '/fake-firestore.js', 'utf8') }));
   await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(HERE + '/fake-app.js', 'utf8') }));
   await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-storage.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(HERE + '/fake-storage.js', 'utf8') }));
-  await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js', r => r.fulfill({ contentType: 'text/javascript', body: 'export const getFunctions=()=>({});export const httpsCallable=()=>async()=>({data:{}});' }));
+  await page.route('https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js', r => r.fulfill({ contentType: 'text/javascript', body: "export const getFunctions=()=>({});export const httpsCallable=(f,name)=>async data=>{(window.__fnCalls=window.__fnCalls||[]).push([name,data]);if(window.__fnHandler)return window.__fnHandler(name,data);return {data:{}};};" }));
   await page.route('https://cdn.tailwindcss.com/**', r => r.fulfill({ contentType: 'text/javascript', body: '' }));
   await page.route('https://script.google.com/**', r => r.fulfill({ status: 500, body: '' }));
   await page.goto('http://localhost:8731/index.html');
@@ -65,6 +65,42 @@ const check = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if
   await page.evaluate(() => goToHotel('H2O'));
   await page.evaluate(() => changeDept('制服'));
   s = await state(); check(!s.disabled && !s.hint, `H2O uniform keeps a free date: ${JSON.stringify(s)}`);
+  await page.evaluate(() => goHome());
+
+  // 本日無收回
+  await page.evaluate(() => goToHotel('喜達絲'));
+  check(await page.evaluate(() => !document.getElementById('noPickupBtn').hidden), '本日無收回 button shows for a locked batch');
+  await page.evaluate(() => { window.__fnCalls = []; askNoPickup(); });
+  let dlg = await page.evaluate(() => ({ open: !document.getElementById('noPickupModal').classList.contains('hidden'), text: document.getElementById('noPickupText').innerText,
+    ok: document.getElementById('noPickupOk').className, cancel: document.getElementById('noPickupCancel').className }));
+  check(dlg.open && dlg.text.includes('2026-12-02') && dlg.text.includes('不用簽名') && dlg.ok.includes('min-h-[56px]') && dlg.cancel.includes('min-h-[56px]'), 'confirm dialog names the date, big tap targets: ' + JSON.stringify(dlg));
+  await page.evaluate(() => closeNoPickup());
+  check((await page.evaluate(() => window.__fnCalls.filter(c => c[0] === 'inventoryOpenDateNoPickup').length)) === 0, 'cancel sends nothing');
+  // a typed quantity on this date blocks the button before anything is sent
+  await page.evaluate(() => { userInputs['2026-12-02'] = userInputs['2026-12-02'] || {}; userInputs['2026-12-02'][currentHotelName] = { 床單: { count: '3' } }; askNoPickup(); });
+  check(!(await page.evaluate(() => !document.getElementById('noPickupModal').classList.contains('hidden'))) && (await msg()).includes('已經填了數量'), 'typed quantity blocks 本日無收回');
+  await closeMsg();
+  await page.evaluate(() => { delete userInputs['2026-12-02'][currentHotelName]; });
+  // confirm: the server call carries batch id and date; the page follows the new open date
+  await page.evaluate(() => { window.__fnHandler = (name, data) => { if (name !== 'inventoryOpenDateNoPickup') return { data: {} };
+    const cur = window.__fs.get('inventory_config/open_dates'); cur.batches[data.batchId] = { ...cur.batches[data.batchId], openDate: '2026-12-03', openSetBy: 'no-pickup', noPickupDate: data.date }; window.__fs.set('inventory_config/open_dates', cur); return { data: { changed: true } }; }; askNoPickup(); });
+  await page.evaluate(() => confirmNoPickup());
+  await page.waitForTimeout(400);
+  const call = await page.evaluate(() => window.__fnCalls.find(c => c[0] === 'inventoryOpenDateNoPickup'));
+  check(call && call[1].batchId === '喜達絲' && call[1].date === '2026-12-02', 'server call has batch and date: ' + JSON.stringify(call));
+  s = await state(); check(s.date === '2026-12-03', 'page opens the next date after 本日無收回: ' + s.date);
+  check((await msg()).includes('已標示 2026-12-02 無收回') && (await msg()).includes('2026-12-03'), 'staff see what happened: ' + (await msg()));
+  await closeMsg();
+  // a refusal from the server is shown in plain words
+  await page.evaluate(() => { window.__fnHandler = () => { const e = new Error('2026-12-03 已經填了數量，不能標示無收回。'); throw e; }; askNoPickup(); });
+  await page.evaluate(() => confirmNoPickup());
+  await page.waitForTimeout(300);
+  check((await msg()).includes('已經填了數量'), 'server refusal reaches the staff: ' + (await msg()));
+  await closeMsg();
+  await page.evaluate(() => { window.__fnHandler = null; goHome(); });
+  await page.evaluate(() => goToHotel('H2O'));
+  await page.evaluate(() => changeDept('制服'));
+  check(await page.evaluate(() => document.getElementById('noPickupBtn').hidden), 'no button for an exempt uniform');
   await page.evaluate(() => goHome());
 
   const guard = (date, hotel) => page.evaluate(async ([date, hotel]) => {

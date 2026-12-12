@@ -153,6 +153,91 @@ async function advanceExpiredOpenDates({ db, batches, schedules, items, now, tod
     return { expiredAdvanced, skipped, failures };
 }
 
+// 這批的盤點紀錄是否沒有任何數量。每個盤點部門一次查詢（hotel in 每 30 個一組），讀取量 = 該日該批的紀錄數。
+async function batchSheetQuantity(db, hotels, date) {
+    const names = [...new Set((hotels || []).map(name => String(name || '').trim()).filter(Boolean))];
+    if (!names.length) return { known: false, empty: false, reads: 0 };
+    const records = [];
+    for (let i = 0; i < names.length; i += 30) {
+        const snap = await db.collection('inventory_records').where('date', '==', date).where('hotel', 'in', names.slice(i, i + 30)).get();
+        for (const doc of snap.docs) records.push(doc.data());
+    }
+    return { known: true, empty: O.sheetIsEmpty(records), reads: records.length };
+}
+
+class OpenDateRequestError extends Error {
+    constructor(message, reason) { super(message); this.userFacing = true; this.reason = reason; }
+}
+
+// 在 state／summary 寫入「無收回」並開下一個收送日。開放日在交易裡再核對一次，已被別人改掉就不寫。
+async function applyNoPickup({ db, batch, fromDate, schedules, now, today, reason }) {
+    const nextOpen = O.advanceTarget(fromDate, batch, schedules, today);
+    return db.runTransaction(async tx => {
+        const snap = await tx.get(stateRef(db, batch.id));
+        const state = snap.exists ? snap.data() : {};
+        const current = O.day(state.openDate) || fromDate;
+        if (current !== fromDate) return null;
+        const patch = O.noPickupPatch(state, fromDate, nextOpen, now, reason);
+        await writeState(tx, db, batch, state, patch);
+        return { batch: batch.id, from: fromDate, openDate: nextOpen, noPickupDate: fromDate, reason };
+    });
+}
+
+// 現場按「本日無收回」：開放日必須就是這一天，這天不能已有任何數量。不需要簽名。
+export async function markNoPickup({ db, batchId, date, now = Date.now(), logger = console }) {
+    const id = String(batchId || '').trim();
+    const want = O.day(date);
+    if (!id || !want) throw new OpenDateRequestError('缺少批次或日期', 'bad-request');
+    const today = O.taipeiToday(now);
+    const schedules = await loadSchedules(db, now);
+    const summary = await summaryRef(db).get();
+    const batches = summary.exists ? summary.data().batches || {} : {};
+    const described = O.describeOpenDateBatches(scheduleCache.items || [], schedules, batches);
+    const row = described.find(entry => O.norm(entry.batch.id) === O.norm(id));
+    if (!row) throw new OpenDateRequestError('這個批次沒有盤點部門，不能標示無收回', 'no-inventory-department');
+    const current = O.day(row.entry?.openDate);
+    if (current !== want) throw new OpenDateRequestError(
+        current ? '目前開放的日期是 ' + current + '，請重新整理後再按' : '這一批尚未設定開放日期', 'open-date-changed');
+    const sheet = await batchSheetQuantity(db, row.hotels, want);
+    if (!sheet.known) throw new OpenDateRequestError('找不到這一批的盤點品項，請聯絡老闆', 'no-hotels');
+    if (!sheet.empty) throw new OpenDateRequestError(want + ' 已經填了數量，不能標示無收回。數量要改成 0 請直接修改品項。', 'has-quantity');
+    const result = await applyNoPickup({ db, batch: row.batch, fromDate: want, schedules, now, today, reason: 'no-pickup' });
+    if (!result) throw new OpenDateRequestError('開放日期剛剛被改動，請重新整理後再按', 'open-date-changed');
+    logger.info('inventory_no_pickup', result);
+    return { changed: true, ...result };
+}
+
+// 昨天的單到中午仍沒有任何數量：改開下一個收送日（不用等超過一天）。有數量的單不動。
+async function advanceEmptyBatch({ db, batch, hotels, fromDate, schedules, now, today, logger }) {
+    try {
+        const sheet = await batchSheetQuantity(db, hotels, fromDate);
+        if (!sheet.known) return { skipped: 'no-hotels' };
+        if (!sheet.empty) return { skipped: 'has-quantity' };
+        const advanced = await applyNoPickup({ db, batch, fromDate, schedules, now, today, reason: 'automatic-empty' });
+        if (advanced) logger.info('inventory_auto_close_empty', advanced);
+        return advanced ? { advanced } : { skipped: 'already-current' };
+    } catch (error) {
+        logger.error('inventory_auto_close_empty_failed', { batch: batch.id, error: error.message });
+        return { error: error.message };
+    }
+}
+
+async function advanceEmptyOpenDates({ db, batches, schedules, items, now, today, logger, done }) {
+    const described = O.describeOpenDateBatches(items, schedules, batches);
+    const emptyAdvanced = [], skipped = [], failures = [];
+    for (const row of described) {
+        if (done.has(O.norm(row.batch.id))) continue;
+        if (!O.emptySheetDue(row.entry?.openDate, row.batch.key, now)) continue;
+        const outcome = await advanceEmptyBatch({
+            db, batch: row.batch, hotels: row.hotels, fromDate: O.day(row.entry.openDate), schedules, now, today, logger,
+        });
+        if (outcome.error) failures.push({ batch: row.batch.id, error: outcome.error });
+        else if (outcome.skipped) skipped.push({ batch: row.batch.id, reason: outcome.skipped });
+        else if (outcome.advanced) emptyAdvanced.push(outcome.advanced);
+    }
+    return { emptyAdvanced, skipped, failures };
+}
+
 // 現場頁只在看到過期日期時呼叫一次。沒過期、或沒有盤點部門的舊鍵，不寫資料。
 export async function catchUpExpiredOpenDate({ db, batchId, now = Date.now(), logger = console }) {
     const id = String(batchId || '').trim();
@@ -165,14 +250,21 @@ export async function catchUpExpiredOpenDate({ db, batchId, now = Date.now(), lo
     const row = described.find(entry => O.norm(entry.batch.id) === O.norm(id));
     if (!row) return { changed: false, reason: 'no-inventory-department' };
     const from = O.day(row.entry?.openDate);
-    if (!O.openDateExpired(from, today)) return { changed: false, reason: 'not-expired' };
+    if (!O.openDateExpired(from, today)) {
+        if (!O.emptySheetDue(from, row.batch.key, now)) return { changed: false, reason: 'not-expired' };
+        const empty = await advanceEmptyBatch({ db, batch: row.batch, hotels: row.hotels, fromDate: from, schedules, now, today, logger });
+        if (empty.error) throw new Error(empty.error);
+        if (!empty.advanced) return { changed: false, reason: empty.skipped || 'unchanged' };
+        return { changed: true, ...empty.advanced };
+    }
     const outcome = await advanceExpiredBatch({ db, batch: row.batch, fromDate: from, schedules, now, today, logger });
     if (outcome.error) throw new Error(outcome.error);
     if (!outcome.advanced) return { changed: false, reason: outcome.skipped || 'unchanged' };
     return { changed: true, ...outcome.advanced };
 }
 
-// 每天中午後：開放日比今天早超過一天就改開今天或之後的收送日，數量留在原日期。
+// 每天中午後：開放日比今天早超過一天就改開今天或之後的收送日，數量留在原日期；
+// 開放日是昨天而整張單沒有任何數量（空白或全 0）時，也直接改開下一個收送日。
 // 另外，開放日還沒過期、但物流單有實際數量且已滿兩天沒人簽時，仍照簽收開下一批。
 export async function runAutoClose({ db, now = Date.now(), logger = console }) {
     const summary = await summaryRef(db).get();
@@ -180,13 +272,20 @@ export async function runAutoClose({ db, now = Date.now(), logger = console }) {
     const today = O.taipeiToday(now);
     const due = Object.entries(batches).filter(([, entry]) => O.autoCloseDue(entry?.openDate, now));
     const expired = Object.entries(batches).filter(([, entry]) => O.openDateExpired(entry?.openDate, today));
-    if (!due.length && !expired.length) return { closed: [], failures: [], expiredAdvanced: [], skipped: [] };
+    const emptyDue = Object.entries(batches).filter(([id, entry]) => O.emptySheetDue(entry?.openDate, entry?.key || id, now));
+    if (!due.length && !expired.length && !emptyDue.length) return { closed: [], failures: [], expiredAdvanced: [], emptyAdvanced: [], skipped: [] };
     const schedules = await loadSchedules(db, now);
     const items = scheduleCache.items || [];
     const caughtUp = await advanceExpiredOpenDates({ db, batches, schedules, items, now, today, logger });
     const caught = new Set(caughtUp.expiredAdvanced.map(row => O.norm(row.batch)));
+    // 開放日是昨天、現在已過中午、整張單沒有數量：直接開下一個收送日。
+    let emptied = { emptyAdvanced: [], skipped: [], failures: [] };
+    if (emptyDue.length) {
+        emptied = await advanceEmptyOpenDates({ db, batches, schedules, items, now, today, logger, done: caught });
+        for (const row of emptied.emptyAdvanced) caught.add(O.norm(row.batch));
+    }
     const pendingDue = due.filter(([id]) => !caught.has(O.norm(id)));
-    const closed = [], failures = [...caughtUp.failures];
+    const closed = [], failures = [...caughtUp.failures, ...emptied.failures];
     if (pendingDue.length) {
         const byDate = new Map();
         for (const [id, entry] of pendingDue) {
@@ -216,5 +315,5 @@ export async function runAutoClose({ db, now = Date.now(), logger = console }) {
             }
         }
     }
-    return { closed, failures, expiredAdvanced: caughtUp.expiredAdvanced, skipped: caughtUp.skipped };
+    return { closed, failures, expiredAdvanced: caughtUp.expiredAdvanced, emptyAdvanced: emptied.emptyAdvanced, skipped: [...caughtUp.skipped, ...emptied.skipped] };
 }

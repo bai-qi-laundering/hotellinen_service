@@ -252,6 +252,7 @@ test('the field date control shows the expired notice and still locks the picker
     const end = html.indexOf('        const canvas = document.getElementById', start);
     const picker = { disabled: false, title: '' };
     const hint = { hidden: true, className: '', textContent: '' };
+    const noPickup = { hidden: true };
     const messages = [];
     const context = vm.createContext({
         InventoryOpenDate: O,
@@ -259,13 +260,15 @@ test('the field date control shows the expired notice and still locks the picker
         currentBaseHotel: '禾寓',
         currentDept: '餐廳',
         openDates: { '禾寓__餐廳': { openDate: '2020-01-01' } },
-        document: { getElementById: id => id === 'datePicker' ? picker : hint },
+        openDatesReady: true,
+        document: { getElementById: id => id === 'datePicker' ? picker : id === 'noPickupBtn' ? noPickup : hint },
         showMessage: text => messages.push(text),
     });
     vm.runInContext(html.slice(start, end), context);
     context.updateXidasiDateControl();
     assert.equal(picker.disabled, true);
     assert.equal(hint.hidden, false);
+    assert.equal(noPickup.hidden, false);
     assert.equal(hint.textContent, '此日期已過期，請聯絡老闆');
     assert.match(hint.className, /text-red-700/);
     context.notifyExpiredOpenDate();
@@ -283,6 +286,7 @@ test('the field date control shows the expired notice and still locks the picker
     context.updateXidasiDateControl();
     assert.equal(picker.disabled, false);
     assert.equal(hint.hidden, true);
+    assert.equal(noPickup.hidden, true);
     assert.equal(hint.textContent, '');
 });
 
@@ -321,4 +325,44 @@ test('targetDate matches the inventory page schedule calculation', () => {
             assert.equal(O.targetDate(batch, ref, schedules), context.getTargetDateStr(base, ref, batch.scheduleDepartment, true), `${base} ${department} ${ref}`);
         }
     }
+});
+
+test('no-pickup helpers: patch, empty-sheet timing, quantity and data checks', () => {
+    const patch = O.noPickupPatch({ latestSignedReceiptDate: '2026-12-09', openStartedAt: 7 }, '2026-12-12', '2026-12-13', 99);
+    assert.equal(patch.openDate, '2026-12-13');
+    assert.equal(patch.lockedDate, '2026-12-13');
+    assert.equal(patch.noPickupDate, '2026-12-12');
+    assert.equal(patch.noPickupAt, 99);
+    assert.equal(patch.openStartedAt, null);
+    assert.equal(patch.openSetBy, 'no-pickup');
+    assert.equal('latestSignedReceiptDate' in patch, false);
+    assert.throws(() => O.noPickupPatch({}, '2026-12-12', '2026-12-12', 1));
+    assert.equal(O.summaryEntry({ openDate: '2026-12-13', noPickupDate: '2026-12-12' }, { key: '禾寓', department: '餐廳' }).noPickupDate, '2026-12-12');
+    assert.equal(O.summaryEntry({ openDate: '2026-12-13' }, { key: '禾寓', department: '' }).noPickupDate, '');
+
+    const after = Date.parse('2026-12-12T12:00:00+08:00'), before = Date.parse('2026-12-12T11:59:00+08:00');
+    assert.equal(O.emptySheetDue('2026-12-11', '禾寓', after), true);
+    assert.equal(O.emptySheetDue('2026-12-11', '禾寓', before), false);
+    assert.equal(O.emptySheetDue('2026-12-12', '禾寓', after), false);
+    assert.equal(O.emptySheetDue('2026-12-10', '禾寓', after), false);
+    assert.equal(O.emptySheetDue('2026-12-11', '捷中正', after), false);
+
+    assert.equal(O.sheetIsEmpty([]), true);
+    assert.equal(O.sheetIsEmpty([{ item: 'a', count: '', doubleCount: '0' }, { item: 'b', count: '0' }, { item: '_MANUAL_BORDER_', count: '9' }]), true);
+    assert.equal(O.sheetIsEmpty([{ item: 'a', count: '0', doubleCount: '2' }]), false);
+    assert.equal(O.sheetIsEmpty([{ item: 'a', count: 'abc' }]), false);
+
+    assert.equal(O.recordHasData(null), false);
+    assert.equal(O.recordHasData({ item: 'a', count: '', doubleCount: '0' }), false);
+    assert.equal(O.recordHasData({ item: 'a', count: '3' }), true);
+    assert.equal(O.recordHasData({ item: 'a', doubleCount: '0', doubleSignature: 'https://x' }), true);
+    assert.equal(O.recordHasData({ item: 'a', count: '', note: '少一件' }), true);
+});
+
+test('no-pickup next date uses the existing schedule: daily customers skip Monday and stay one day ahead', () => {
+    const daily = [{ hotel: '禾寓', department: '餐廳', days: [2, 3, 4, 5, 6, 0], rule: '收件後的下一個收送日' }];
+    const batch = O.batchFor('禾寓', '餐廳', daily);
+    assert.equal(O.advanceTarget('2026-12-12', batch, daily, '2026-12-12'), '2026-12-13');
+    assert.equal(O.advanceTarget('2026-12-13', batch, daily, '2026-12-12'), '2026-12-15');
+    assert.equal(O.advanceTarget('2026-12-10', batch, daily, '2026-12-12'), '2026-12-12');
 });

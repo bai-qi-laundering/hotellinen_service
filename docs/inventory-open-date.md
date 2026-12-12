@@ -13,6 +13,10 @@
   - 一般飯店：依「收送日設定」算下一個收送日；沒有設定時沿用原本的當天／前一天／隔天規則。
   - 喜達絲：簽收日的隔天。
 - 物流單有品項但兩天沒人簽：單據日期後兩天的 12:05（台北）自動結單，開下一批。
+- 這一天沒有收東西（整張單沒有數量）：
+  - 現場按「🚫 本日無收回」並確認：不需簽名，雲端 `inventoryOpenDateNoPickup` 把開放日期改成下一個收送日（日期算法與簽收相同，禾寓／高廬／禾鮨週一照樣跳過）。這天已經有任何數量時會被拒絕。只記錄批次狀態的 `noPickupDate`，不建立物流單、不寫 0 的盤點。
+  - 沒人按：開放日期是昨天、今天中午（12:05 排程，或現場頁過了中午開啟時）整批沒有任何數量（沒紀錄或全部是 0），就自動改開下一個收送日（來源「空單推進」）。有數量的單不動；捷中正（隔天才盤點）不套用這條，仍照「超過一天才過期」。
+- 老闆頁改日期：先問要不要把已填的數量一起搬（取消＝只改日期，數量留在原日期）。全部是 0 的單預設留在原日期。新日期已有資料（數量、簽名、備註）、舊物流單已簽收、新物流單已簽收或已有該品項數量時一律拒絕，整批都不動。
 - 簽收單被刪除或簽名被撤銷：雲端自動退回到那張單的日期。下一批已經有人填數量時不自動退回，老闆頁會標示「待核對」。
 - 老闆頁「盤點明細後台」→「🔒 盤點開放日期」：查看、修改每一批的開放日期。修改時，這批已填的數量和物流單品項會一起搬到新日期。
 
@@ -21,7 +25,7 @@
 | 位置 | 內容 | 誰寫 |
 |---|---|---|
 | `inventory_config/open_dates` | `batches.{批次}`：`openDate`、`latestSignedReceiptDate`、`openSetBy`、`needsReview` | 雲端函式、老闆頁 |
-| `inventory_batch_states/{批次}` | 同上，加上 `previousSignedReceiptDate`（撤銷時退回用）、`openStartedAt`（第一筆數量寫入時間） | 雲端函式、老闆頁；盤點頁只寫 `openStartedAt` |
+| `inventory_batch_states/{批次}` | 同上，加上 `previousSignedReceiptDate`（撤銷時退回用）、`openStartedAt`（第一筆數量寫入時間）、`noPickupDate`／`noPickupAt`（本日無收回或空單推進的日期） | 雲端函式、老闆頁；盤點頁只寫 `openStartedAt` |
 
 批次 ID：實體飯店（`驛館`、`花季A館`）；自成一批的部門是 `飯店__部門`（`驛館__法餐`）。
 
@@ -88,7 +92,7 @@ npx --yes firebase-tools@latest functions:log --only inventoryOpenDateOnReceipt 
 npx --yes firebase-tools@latest functions:log --only inventoryOpenDateAutoClose --project hotel-inventory-3a1ad
 ```
 
-`inventory_open_date`：簽收後開了下一批或退回。`inventory_auto_close`：每日自動結單結果。
+`inventory_open_date`：簽收後開了下一批或退回。`inventory_auto_close`：每日自動結單結果。`inventory_no_pickup`：現場按本日無收回。`inventory_auto_close_empty`：昨天的空單自動開下一批。
 
 ## 還原
 
