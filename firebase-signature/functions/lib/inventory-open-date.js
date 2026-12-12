@@ -1,5 +1,6 @@
 /* 盤點開放日期：一間實體飯店一批，收送日設定單獨列出的非房務部門自成一批。
  * 簽收後由雲端函式寫入下一批 openDate。開放日比今天早超過一天時，改開今天或之後的收送日。現場只能寫入 openDate。
+ * 沒有收東西的日子：現場按「本日無收回」，或昨天的單到中午仍沒有任何數量，雲端會直接開下一個收送日。
  * 瀏覽器與 Cloud Functions 共用；需先載入 flower-branch.js。 */
 (function (root) {
     const TODAY_HOTELS = ['歐遊', 'H2O', '花季Ａ館', '花季Ｃ館', '花季', '文七', '好六', '媚力泊'];
@@ -197,6 +198,7 @@
             latestSignedReceiptDate: day(state.latestSignedReceiptDate),
             openSetBy: state.openSetBy || '',
             needsReview: state.needsReview || '',
+            noPickupDate: day(state.noPickupDate),
             updatedAt: state.updatedAt || 0,
         };
     }
@@ -305,6 +307,39 @@
             updatedAt: now,
         };
     }
+    // 「本日無收回」：這一天沒有收東西，不需要簽名，直接開下一個收送日。
+    // 只記錄標示日期，不動 latestSignedReceipt*：撤銷簽名的退回判斷照舊看真正簽過的單。
+    function noPickupPatch(state, date, nextOpen, now, reason) {
+        const marked = day(date);
+        if (!marked) throw new Error('日期格式錯誤');
+        if (!(day(nextOpen) > marked)) throw new Error('下一個開放日期必須晚於無收回的日期');
+        const why = reason || 'no-pickup';
+        return {
+            ...replaceOpenDatePatch(nextOpen, now, why),
+            latestCloseReason: why,
+            noPickupDate: marked,
+            noPickupAt: now,
+        };
+    }
+    // 開放日是昨天、今天中午已過、這批當天就盤點（不是隔天才盤點的捷中正）：沒人填數量就可以自動改開。
+    function emptySheetDue(openDate, key, now = Date.now()) {
+        const open = day(openDate);
+        if (!open) return false;
+        const today = taipeiToday(now);
+        if (open !== addDays(today, -1)) return false;
+        const name = norm(key);
+        if (YESTERDAY_HOTELS.some(word => name.includes(norm(word)))) return false;
+        return now >= Date.parse(today + 'T12:00:00+08:00');
+    }
+    // 整張單沒有任何數量（沒有紀錄、空白或全部是 0）。無法解讀的值當作有數量。
+    function sheetIsEmpty(records) {
+        return !(records || []).some(inventoryHasQuantity);
+    }
+    // 目標日期已經有這筆的資料（數量、簽名或備註）時，搬移不能蓋掉它。純 0、沒簽名的占位可以被取代。
+    function recordHasData(record) {
+        if (!record || record.item === '_MANUAL_BORDER_') return false;
+        return inventoryHasQuantity(record) || !!(record.signature || record.doubleSignature) || filled(record.note);
+    }
     function entryForBatch(batches, id) {
         if (!batches) return null;
         if (Object.prototype.hasOwnProperty.call(batches, id)) return batches[id];
@@ -347,6 +382,7 @@
         targetDate, nextOpenDate, nextOpenAfterToday, nextDeliveryOnOrAfter, advanceTarget, filled, signed, signatureChange, advancePatch, revertPatch,
         closeAt, autoCloseDue, closable, summaryEntry, checkWrite, taipeiToday, openDateExpired, openDateStale,
         inventoryQuantity, inventoryHasQuantity, lineQuantity, receiptHasPositiveItem, replaceOpenDatePatch, describeOpenDateBatches,
+        noPickupPatch, emptySheetDue, sheetIsEmpty, recordHasData,
     };
     root.InventoryOpenDate = api;
     if (typeof module === 'object' && module.exports) module.exports = api;
