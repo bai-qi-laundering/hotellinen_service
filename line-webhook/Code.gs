@@ -134,7 +134,10 @@ function handleText_(event) {
         return;
     }
     var summary = lineSummary(parsed.hotel, parsed.lines);
-    reply_(event.replyToken, [flexSaved_(summary, parsed.hotel)]);
+    // 卡片被 LINE 拒收時（回覆權杖還沒用掉），改回純文字，確保有人知道已經寫入。
+    if (!reply_(event.replyToken, [flexSaved_(summary, parsed.hotel)])) {
+        replyText_(event.replyToken, '已送出特處，送洗對點單已填好：' + summary + '\n今天這間只能送這一張。要修改請到送洗對點單的「填寫紀錄」：\n' + sendwashLink_(parsed.hotel));
+    }
 }
 
 // 舊卡片上的「刪除這筆」：LINE 不能取消或修改，改請到網頁修改。
@@ -239,16 +242,22 @@ function replyText_(replyToken, text) {
     reply_(replyToken, [{ type: 'text', text: text }]);
 }
 
+// 回覆成功傳回 true。LINE 拒收時記到「執行作業」紀錄，不再默默失敗。
 function reply_(replyToken, messages) {
     var token = prop_('LINE_CHANNEL_ACCESS_TOKEN');
-    if (!token || !replyToken || !messages || !messages.length) return;
-    UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
+    if (!token) { console.error('沒有設定 LINE_CHANNEL_ACCESS_TOKEN，無法回覆'); return false; }
+    if (!replyToken || !messages || !messages.length) return false;
+    var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
         method: 'post',
         contentType: 'application/json',
         headers: { Authorization: 'Bearer ' + token },
         payload: JSON.stringify({ replyToken: replyToken, messages: messages }),
         muteHttpExceptions: true,
     });
+    var code = res.getResponseCode();
+    if (code >= 200 && code < 300) return true;
+    console.error('LINE 回覆失敗 ' + code + '：' + res.getContentText());
+    return false;
 }
 
 function seenEvent_(id) {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-function harness({ existing = {} } = {}) {
+function harness({ existing = {}, rejectFlex = false } = {}) {
     const store = new Map(Object.entries(existing));
     const replies = [], commits = [];
     const response = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
@@ -17,7 +17,11 @@ function harness({ existing = {} } = {}) {
         ContentService: { createTextOutput: text => ({ setMimeType: () => text }), MimeType: { TEXT: 'text' } },
         UrlFetchApp: {
             fetch(url, options = {}) {
-                if (url.startsWith('https://api.line.me/v2/bot/message/reply')) { replies.push(JSON.parse(options.payload).messages); return response(200, {}); }
+                if (url.startsWith('https://api.line.me/v2/bot/message/reply')) {
+                    const messages = JSON.parse(options.payload).messages;
+                    if (rejectFlex && messages[0].type === 'flex') return response(400, { message: 'invalid flex' });
+                    replies.push(messages); return response(200, {});
+                }
                 if (url.startsWith('https://api.line.me/')) return response(200, { displayName: '王小姐' });
                 if (url.includes(':commit')) {
                     const writes = JSON.parse(options.payload).writes;
@@ -87,4 +91,15 @@ test('LINE 不能取消；舊卡片的刪除按鈕也改請到網頁修改', () 
     h.sandbox.handlePostback_({ type: 'postback', replyToken: 'r', postback: { data: 'delete:en_abc_123' } });
     assert.equal(h.commits.length, 0);
     assert.ok(h.replies.every(r => r[0].text.startsWith('LINE 不能取消或修改')));
+});
+
+test('LINE 拒收卡片時改回純文字，仍告訴對方已寫入', () => {
+    const h = harness({ rejectFlex: true });
+    const errors = [];
+    h.sandbox.console = { error: msg => errors.push(String(msg)) };
+    h.sandbox.handleText_(textEvent('好六一條床單'));
+    assert.equal(h.commits.length, 1);
+    assert.equal(h.replies.length, 1);
+    assert.ok(h.replies[0][0].text.startsWith('已送出特處，送洗對點單已填好') && h.replies[0][0].text.includes('sendwash.html'));
+    assert.ok(errors.some(e => e.includes('LINE 回覆失敗 400')));
 });
