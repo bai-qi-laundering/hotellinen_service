@@ -1,7 +1,9 @@
 /* Sendwash supplies quantities to the existing per-item signature/calculator flow. */
 (function(){
  const core=window.SendwashCore,records=new Map();let db,api,unsubscribe,ready=false,sequence=0,settings=[],activeOutlet=new Map();
- window.setSendwashSettings=rows=>{settings=Array.isArray(rows)?rows:[];};
+ // 特處對點單只給特處流程核對，不進盤點；特處數量由辦公室送出時寫入盤點。
+ const specialDept=value=>['特處','特處部'].includes(String(value||'').normalize('NFKC').replace(/\s+/g,''));
+ window.setSendwashSettings=rows=>{settings=(Array.isArray(rows)?rows:[]).filter(row=>!specialDept(row.department));};
  const itemKey=(record,item)=>core.outletItem(record.outlet || '',item);
  const sourceItem=(record,key)=>record.outlet ? record.items.find(i=>itemKey(record,i.item)===key)?.item : key;
  window.sendwashItemContext=(date,hotel,item)=>{
@@ -54,6 +56,7 @@
     const previous=records.get(change.doc.id);
     if(!date||!hotel||previous?.targetDate===date&&previous.inventoryHotel===hotel)visibleChanged=true;
     if(change.type==='removed')records.delete(change.doc.id);
+    else if(specialDept(change.doc.data().department))records.delete(change.doc.id);
     else{
      const record={...change.doc.data(),id:change.doc.id};records.set(change.doc.id,record);
      if(!date||!hotel||record.targetDate===date&&record.inventoryHotel===hotel)visibleChanged=true;

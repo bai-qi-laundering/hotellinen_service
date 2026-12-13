@@ -1,6 +1,8 @@
 // 特處 LINE Messaging API webhook（Google Apps Script 網頁應用程式）。
 // 跟 Parser.gs 放在同一個 Apps Script 專案。不使用試算表。
-// 寫入 Firestore special_items，欄位和 special.html 臨時輸入相同，並多記 LINE 使用者。
+// LINE 傳特處＝替飯店送出當天的「特處」送洗對點單：同一次寫入建立對點單（sendwash_records，只顯示、不進盤點）
+// 和特處品項（special_items，與網頁對點單同一套編號）。一飯店一天一張；第二則不寫。
+// LINE 不能取消或修正，要修改請到網頁送洗對點單的「填寫紀錄」。
 
 var PROJECT_ID = 'hotel-inventory-3a1ad';
 var DEFAULT_API_KEY = 'AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4';
@@ -14,7 +16,20 @@ var FALLBACK_HOTELS = [
     '鴨點棧明誠', '鴨點棧華夏', '麥當勞', '鼎王',
 ];
 var PARSE_HINT = '沒看懂。請先講飯店再講數量和品項，例如：好六一條床單一條被套三條足巾';
-var LOCKED_TEXT = '這筆已經開始作業或送出，不能從 LINE 刪除。請跟辦公室或老闆後台說。';
+// 網站網址；換網址時在指令碼內容設定 SITE_URL。
+var DEFAULT_SITE_URL = 'https://bai-qi-laundering.github.io/hotellinen_service/';
+
+function sendwashLink_(hotel) {
+    var base = prop_('SITE_URL') || DEFAULT_SITE_URL;
+    if (base.charAt(base.length - 1) !== '/') base += '/';
+    return base + 'sendwash.html?hotel=' + encodeURIComponent(hotel || '') + '&department=' + encodeURIComponent('特處') + '&mode=reconcile';
+}
+function editText_(hotel) {
+    return 'LINE 不能取消或修改。要修改請到送洗對點單的「填寫紀錄」修改' + (hotel ? '：\n' + sendwashLink_(hotel) : '。');
+}
+function alreadyText_(hotel) {
+    return '今天的單已經送過了，這則沒有寫入。要修改請到送洗對點單的「填寫紀錄」修改：\n' + sendwashLink_(hotel);
+}
 
 function doGet() {
     return ContentService.createTextOutput('特處 LINE webhook 已部署。LINE 要呼叫的網址必須帶 ?token=。');
@@ -88,11 +103,7 @@ function handleText_(event) {
     var userId = event.source && event.source.userId || '';
     var grouped = isGroup_(event);
     if (isCancelCommand(text)) {
-        if (!userId) {
-            replyText_(event.replyToken, '這則訊息沒有帶使用者，沒辦法取消上一筆。請先把官方帳號加為好友。');
-            return;
-        }
-        cancelLatest_(event.replyToken, userId);
+        replyText_(event.replyToken, editText_(''));
         return;
     }
     var catalog = loadCatalog_();
@@ -107,72 +118,33 @@ function handleText_(event) {
         return;
     }
     var messageId = String(event.message.id || '');
-    if (messageId && queryEquals_('lineMessageId', messageId).length) return;
     var time = event.timestamp ? new Date(event.timestamp).toISOString() : new Date().toISOString();
-    var entryId = newId_('en');
-    var docs = buildLineDocs(parsed, {
-        time: time,
-        entryId: entryId,
-        userId: userId,
-        displayName: displayName_(event.source),
-        messageId: messageId,
-    });
-    for (var i = 0; i < docs.length; i++) {
-        docs[i].id = newId_('sp');
-        createDoc_(docs[i]);
+    var meta = { time: time, userId: userId, displayName: displayName_(event.source), messageId: messageId };
+    var record = buildLineSendwashRecord(parsed, meta);
+    // 一飯店一天一張：今天已有對點單（LINE 或網頁送的）就不寫。
+    if (getDoc_('sendwash_records/' + encodeURIComponent(record.id))) {
+        replyText_(event.replyToken, alreadyText_(parsed.hotel));
+        return;
+    }
+    var docs = buildLineDocs(parsed, meta);
+    if (!commitNew_([{ collection: 'sendwash_records', doc: record }].concat(docs.map(function (doc) {
+        return { collection: 'special_items', doc: doc };
+    })))) {
+        replyText_(event.replyToken, alreadyText_(parsed.hotel));
+        return;
     }
     var summary = lineSummary(parsed.hotel, parsed.lines);
-    reply_(event.replyToken, [flexSaved_(summary, entryId)]);
+    reply_(event.replyToken, [flexSaved_(summary, parsed.hotel)]);
 }
 
+// 舊卡片上的「刪除這筆」：LINE 不能取消或修改，改請到網頁修改。
 function handlePostback_(event) {
     var data = event.postback && event.postback.data || '';
-    var match = /^delete:(en_[0-9a-z]+_[0-9a-z]+)$/.exec(data);
-    if (!match) return;
-    deleteEntry_(event.replyToken, match[1], event.timestamp);
+    if (!/^delete:/.test(data)) return;
+    replyText_(event.replyToken, editText_(''));
 }
 
-function cancelLatest_(replyToken, userId) {
-    var docs = queryEquals_('lineUserId', userId);
-    var entryId = latestEntryId(docs, userId);
-    if (!entryId) {
-        replyText_(replyToken, '沒有可以取消的上一筆。');
-        return;
-    }
-    deleteEntry_(replyToken, entryId);
-}
-
-function deleteEntry_(replyToken, entryId, timestamp) {
-    var all = queryEquals_('entryId', entryId);
-    var docs = all.filter(function (doc) { return !doc.deleted; });
-    if (!all.length) {
-        replyText_(replyToken, '找不到這筆。');
-        return;
-    }
-    if (!docs.length) {
-        replyText_(replyToken, '這筆已經刪除了。');
-        return;
-    }
-    var decision = entryDeleteDecision(docs);
-    if (!decision.ok) {
-        replyText_(replyToken, LOCKED_TEXT);
-        return;
-    }
-    var time = timestamp ? new Date(timestamp).toISOString() : new Date().toISOString();
-    var next = softDeleteDocs(docs, time);
-    for (var i = 0; i < next.length; i++) {
-        if (!next[i] || !next[i].deleted) continue;
-        patchDoc_(next[i].id, {
-            deleted: true,
-            deletedAt: next[i].deletedAt,
-            history: next[i].history,
-            edits: next[i].edits,
-        });
-    }
-    replyText_(replyToken, '已刪除 ' + lineSummary(docs[0].hotel, docs));
-}
-
-function flexSaved_(summary, entryId) {
+function flexSaved_(summary, hotel) {
     var shown = summary.length > 280 ? summary.slice(0, 280) + '…' : summary;
     return {
         type: 'flex',
@@ -183,9 +155,9 @@ function flexSaved_(summary, entryId) {
                 type: 'box',
                 layout: 'vertical',
                 contents: [
-                    { type: 'text', text: '已寫入特處', weight: 'bold', size: 'md', color: '#134e4a' },
+                    { type: 'text', text: '已送出特處，送洗對點單已填好', weight: 'bold', size: 'md', color: '#134e4a', wrap: true },
                     { type: 'text', text: shown, wrap: true, weight: 'bold', size: 'xl', margin: 'md' },
-                    { type: 'text', text: '打錯可以按刪除。已經洗滌簽名或送出的，要請辦公室或老闆後台處理。', wrap: true, size: 'sm', color: '#78716c', margin: 'md' },
+                    { type: 'text', text: '今天這間只能送這一張。打錯不能從 LINE 改，請按下面到對點單的填寫紀錄修改；已經開始洗滌的品項要請辦公室或老闆後台處理。', wrap: true, size: 'sm', color: '#78716c', margin: 'md' },
                 ],
             },
             footer: {
@@ -195,9 +167,9 @@ function flexSaved_(summary, entryId) {
                     {
                         type: 'button',
                         style: 'primary',
-                        color: '#b91c1c',
+                        color: '#1d4ed8',
                         height: 'sm',
-                        action: { type: 'postback', label: '刪除這筆', data: 'delete:' + entryId, displayText: '刪除這筆' },
+                        action: { type: 'uri', label: '到對點單修改', uri: sendwashLink_(hotel) },
                     },
                 ],
             },
@@ -297,11 +269,6 @@ function textOut_(body) {
     return ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.TEXT);
 }
 
-function newId_(prefix) {
-    var rand = Utilities.getUuid().replace(/-/g, '').slice(0, 8).toLowerCase();
-    return prefix + '_' + new Date().getTime().toString(36) + '_' + rand;
-}
-
 function apiKey_() {
     return prop_('FIREBASE_API_KEY') || DEFAULT_API_KEY;
 }
@@ -310,38 +277,31 @@ function firestoreRoot_() {
     return 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID + '/databases/(default)/documents';
 }
 
-function createDoc_(doc) {
-    var fields = {};
-    var keys = Object.keys(doc);
-    for (var i = 0; i < keys.length; i++) {
-        if (keys[i] !== 'id') fields[keys[i]] = doc[keys[i]];
-    }
-    var url = firestoreRoot_() + '/special_items?documentId=' + encodeURIComponent(doc.id) + '&key=' + encodeURIComponent(apiKey_());
-    var res = UrlFetchApp.fetch(url, {
+// 一次寫入多份新文件；任一份已存在就整批不寫，回傳 false。
+function commitNew_(entries) {
+    var base = 'projects/' + PROJECT_ID + '/databases/(default)/documents/';
+    var writes = entries.map(function (entry) {
+        var fields = {};
+        var keys = Object.keys(entry.doc);
+        for (var i = 0; i < keys.length; i++) {
+            if (keys[i] !== 'id') fields[keys[i]] = entry.doc[keys[i]];
+        }
+        return {
+            update: { name: base + entry.collection + '/' + entry.doc.id, fields: fsFields_(fields) },
+            currentDocument: { exists: false },
+        };
+    });
+    var res = UrlFetchApp.fetch(firestoreRoot_() + ':commit?key=' + encodeURIComponent(apiKey_()), {
         method: 'post',
         contentType: 'application/json',
-        payload: JSON.stringify({ fields: fsFields_(fields) }),
+        payload: JSON.stringify({ writes: writes }),
         muteHttpExceptions: true,
     });
-    if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) {
-        throw new Error('Firestore 寫入失敗 ' + res.getResponseCode());
-    }
-}
-
-function patchDoc_(id, fields) {
-    var mask = Object.keys(fields).map(function (key) {
-        return 'updateMask.fieldPaths=' + encodeURIComponent(key);
-    }).join('&');
-    var url = firestoreRoot_() + '/special_items/' + encodeURIComponent(id) + '?' + mask + '&key=' + encodeURIComponent(apiKey_());
-    var res = UrlFetchApp.fetch(url, {
-        method: 'patch',
-        contentType: 'application/json',
-        payload: JSON.stringify({ fields: fsFields_(fields) }),
-        muteHttpExceptions: true,
-    });
-    if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) {
-        throw new Error('Firestore 更新失敗 ' + res.getResponseCode());
-    }
+    var code = res.getResponseCode();
+    if (code >= 200 && code < 300) return true;
+    var text = res.getContentText() || '';
+    if (code === 409 || /ALREADY_EXISTS|FAILED_PRECONDITION/.test(text)) return false;
+    throw new Error('Firestore 寫入失敗 ' + code);
 }
 
 function getDoc_(path) {
@@ -350,41 +310,6 @@ function getDoc_(path) {
     if (res.getResponseCode() !== 200) return null;
     var body = JSON.parse(res.getContentText());
     return fsUnwrap_({ mapValue: { fields: body.fields || {} } });
-}
-
-function queryEquals_(field, value) {
-    var url = firestoreRoot_() + ':runQuery?key=' + encodeURIComponent(apiKey_());
-    var res = UrlFetchApp.fetch(url, {
-        method: 'post',
-        contentType: 'application/json',
-        payload: JSON.stringify({
-            structuredQuery: {
-                from: [{ collectionId: 'special_items' }],
-                where: {
-                    fieldFilter: {
-                        field: { fieldPath: field },
-                        op: 'EQUAL',
-                        value: { stringValue: value },
-                    },
-                },
-            },
-        }),
-        muteHttpExceptions: true,
-    });
-    if (res.getResponseCode() !== 200) throw new Error('Firestore 查詢失敗 ' + res.getResponseCode());
-    return docsFromQuery_(JSON.parse(res.getContentText()));
-}
-
-function docsFromQuery_(rows) {
-    var docs = [];
-    for (var i = 0; i < (rows || []).length; i++) {
-        if (!rows[i].document) continue;
-        var name = rows[i].document.name || '';
-        var data = fsUnwrap_({ mapValue: { fields: rows[i].document.fields || {} } }) || {};
-        data.id = name.split('/').pop();
-        docs.push(data);
-    }
-    return docs;
 }
 
 function fsFields_(obj) {

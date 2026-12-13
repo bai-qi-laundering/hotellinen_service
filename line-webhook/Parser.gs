@@ -404,14 +404,54 @@ function lineSummary(hotel, lines) {
     return `${hotel} ${body}`.trim();
 }
 
+// LINE 傳特處＝替飯店送出當天的「特處」送洗對點單，和網頁對點單（sendwash.html、special-receipt.js）
+// 用同一套編號，之後在對點單填寫紀錄修改才找得到同一批特處品項。
+var RECEIPT_SOURCE = '簽收單';
+var SPECIAL_DEPARTMENT = '特處';
+function cleanIdPart(value) {
+    return String(value || '').trim().replace(/[\/\\]/g, '-');
+}
+function receiptSpecialId(receivedDate, hotel, item) {
+    return 'sp_receipt_' + cleanIdPart(receivedDate) + '_' + cleanIdPart(hotel) + '_' + cleanIdPart(item);
+}
+function receiptEntryId(receivedDate, hotel) {
+    return 'en_receipt_' + cleanIdPart(receivedDate) + '_' + cleanIdPart(hotel);
+}
+// 和 sendwash-core.js submissionId 相同：一飯店、一部門、一個送洗日一張。
+function sendwashSubmissionId(hotel, department, sourceDate) {
+    return encodeURIComponent(JSON.stringify([hotel, department, sourceDate]));
+}
+// 只給對點單顯示與核對；不填 inventoryHotel，盤點頁讀不到，不進盤點。
+function buildLineSendwashRecord(entry, meta) {
+    const info = meta || {};
+    return {
+        id: sendwashSubmissionId(entry.hotel, SPECIAL_DEPARTMENT, entry.receivedDate),
+        hotel: entry.hotel,
+        department: SPECIAL_DEPARTMENT,
+        inventoryHotel: '',
+        sourceDate: entry.receivedDate,
+        targetDate: '',
+        items: (entry.lines || []).map(line => ({ item: line.item, quantity: String(Number(line.qty)), unit: '件' })),
+        notes: {},
+        noSendwash: false,
+        revision: 1,
+        submittedAt: info.time || '',
+        source: 'line',
+        lineUserId: info.userId || '',
+        lineDisplayName: info.displayName || '',
+        lineMessageId: info.messageId || '',
+    };
+}
+
 function buildLineDocs(entry, meta) {
     const info = meta || {};
     return (entry.lines || []).map(line => ({
+        id: receiptSpecialId(entry.receivedDate, entry.hotel, line.item),
         hotel: entry.hotel,
         receivedDate: entry.receivedDate,
         item: line.item,
         qty: line.qty,
-        source: 'line',
+        source: RECEIPT_SOURCE,
         createdAt: info.time || '',
         round: 1,
         status: '待洗滌',
@@ -431,7 +471,7 @@ function buildLineDocs(entry, meta) {
         officeSignature: '',
         sentAt: '',
         unknown: !!line.unknown,
-        entryId: info.entryId || '',
+        entryId: receiptEntryId(entry.receivedDate, entry.hotel),
         splitOf: '',
         deleted: false,
         deletedAt: '',
@@ -454,6 +494,9 @@ if (typeof module !== 'undefined' && module.exports) {
         latestEntryId,
         lineSummary,
         buildLineDocs,
+        buildLineSendwashRecord,
+        sendwashSubmissionId,
+        receiptSpecialId,
         taipeiToday,
         formatMd,
     };

@@ -430,6 +430,9 @@
             }
             if(currentHotel==='承億')return;
             const departments = [...new Set(sendwashSettings.filter(r => r.hotel === currentHotel).map(r => r.department))];
+            // 特處的送洗單（含 LINE 送的）不需試算表設定：盤點範本有這間的特處就顯示入口。
+            const special = d => ['特處','特處部'].includes(String(d || '').normalize('NFKC').replace(/\s+/g, ''));
+            if (!departments.some(special) && masterTemplate.some(t => t.baseName === currentHotel && special(t.deptName))) departments.push('特處');
             departments.forEach(dept => {
                 if ([...document.querySelectorAll('[data-sendwash-dept]')].some(el => el.dataset.sendwashDept === dept)) return;
                 const link = document.createElement('a');

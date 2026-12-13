@@ -183,6 +183,16 @@ const rawLocked=record=>Boolean(record?.acceptedAt || Object.keys(record?.receiv
 const locked=record=>!adminMode && rawLocked(record) && !specialDept(record?.department || $('department').value);
 function disable(value){$('department').disabled=value;$('sourceDate').disabled=value;$('submit').disabled=value;for(const id of ['extraItemName','addExtraItem'])$(id).disabled=value||locked(current)||!rows.length;}
 function showError(error){$('message').textContent=error.message || String(error);}
+// 特處對點單跟盤點無關：一律不填 inventoryHotel。試算表沒設特處列時，用盤點範本裡這間的特處品項，
+// LINE 送的特處單才看得到、改得到。品項名稱和特處頁一致（前面加「特處」）。
+const specialName=item=>'特處'+String(item||'').normalize('NFKC').trim().replace(/^(特處)+/,'');
+const specialKey=item=>core.normalize(specialName(item));
+function withSpecialRows(list,templateItems=config.items){
+ const rows=list.map(row=>specialDept(row.department)?{...row,inventoryHotel:''}:row);
+ if(rows.some(row=>specialDept(row.department)))return rows;
+ const items=[...new Set((templateItems || []).filter(row=>row.baseName===hotel&&specialDept(row.deptName)).map(row=>specialName(row.item)))];
+ return rows.concat(items.map((item,order)=>({hotel,department:'特處',inventoryHotel:'',item,unit:'件',order,defaultQuantity:''})));
+}
 function specialDept(name){const n=String(name||'').normalize('NFKC').replace(/\s+/g,'').trim();return n==='特處'||n==='特處部';}
 function paintTarget(dept,dateText){const el=$('target');el.hidden=false;el.textContent=specialDept(dept)?'特處單不填送回日期。送出後先到洗滌部點收；出貨日由辦公室依收送規則寫進盤點。':dateText;}
 function outletsFor(dept){return [...new Set(settings.filter(r=>r.department===dept).map(r=>r.outlet || ''))];}
@@ -201,7 +211,8 @@ function rememberBatch(){
 function supplementalRows(base,record){
  const result=[...base];
  for(const item of record?.items || []){
-  if(result.some(row=>core.normalize(row.item)===core.normalize(item.item))||core.retiredOutletItem({...base[0],item:item.item}))continue;
+  const same=specialDept(base[0]?.department)?row=>specialKey(row.item)===specialKey(item.item):row=>core.normalize(row.item)===core.normalize(item.item);
+  if(result.some(same)||core.retiredOutletItem({...base[0],item:item.item}))continue;
   result.push({...base[0],item:item.item,unit:item.unit || '件',defaultQuantity:''});
  }
  return result;
@@ -296,7 +307,7 @@ async function load(){
   draft.current=current;rows=draft.rows;shownBatchId=id;renderInputs(draft);
   disable(false);
   if(locked(current)){$('submit').disabled=true;$('message').textContent='場內已開始逐項點收並簽名，這張單已鎖定。';}
-  else if(current && specialDept(dept) && !current.noSendwash){$('message').textContent='本次特處單已送單。再次傳送前會請您確認；確認後建立新的一批送到洗滌部，原紀錄保留。';}
+  else if(current && specialDept(dept) && !current.noSendwash){$('submit').textContent='修改送洗對點單';$('message').textContent=`本次特處單已送出${current.source==='line'?'（LINE）':''}，一天只能送一張。要更正直接改數量後按「修改送洗對點單」；已經開始洗滌的品項不會更動，請找辦公室或老闆後台。`;}
   else if(current){$('message').textContent=current.noSendwash ? '已登記本次無送洗。如之後有送洗，可填入數量再送出。' : '本次已填寫。再次送出會更新同一張單；若為誤填另一天的重複單，可將數量清空送出改為無送洗。';}
  }catch(e){showError(e);$('items').textContent='無法載入；請確認設定後重試。';$('department').disabled=false;$('sourceDate').disabled=false;}
 }
@@ -761,7 +772,7 @@ $('form').onsubmit=async e=>{
   const dept=$('department').value,sourceDate=$('sourceDate').value,outlet=activeOutlet,items=core.submissionItems(rows,rows.map((_,i)=>$(`qty${i}`).value));
   const template=await getDocFromServer(doc(db,'inventory_config','master_template'));
   if(!template.exists())throw new Error('找不到設定');
-  const latest=template.data(),latestRows=core.settings(latest.sendwashSettings || [],latest.items).filter(r=>r.hotel===hotel&&r.department===dept&&(r.outlet || '')===outlet);
+  const latest=template.data(),latestRows=withSpecialRows(core.settings(latest.sendwashSettings || [],latest.items).filter(r=>r.hotel===hotel),latest.items).filter(r=>r.department===dept&&(r.outlet || '')===outlet);
   const originalRows=settings.filter(r=>r.hotel===hotel&&r.department===dept&&(r.outlet || '')===outlet);
   if(JSON.stringify(originalRows)!==JSON.stringify(latestRows))throw new Error('對點設定已更新，請重新整理後填寫');
   const target=core.targetDate(hotel,dept,sourceDate,latest.deliverySchedules);
@@ -770,13 +781,8 @@ $('form').onsubmit=async e=>{
   const id=core.submissionId(hotel,dept,sourceDate,outlet);
   const ref=doc(db,'sendwash_records',id);
   const expected=current?.revision || 0;
-  let specialPlan=await specialDocsFor(dept, sourceDate, items);
-  if(specialPlan?.docs.length && current && (current.submittedAt || current.revision || (current.items || []).length)){
-   if(!confirm('已送單，需再次傳送嗎？\n\n再次傳送會建立新的一批特處紀錄，送到洗滌部。原單的作業及出貨紀錄會保留。')){
-    throw new Error('已取消再次傳送，原紀錄保留。');
-   }
-   specialPlan=await specialDocsFor(dept,sourceDate,items,'revision_'+(expected+1));
-  }
+  // 特處一天只能送一張；已送出就是修改同一張，不再另建一批。
+  const specialPlan=await specialDocsFor(dept, sourceDate, items);
   const skipped=[];
   await runTransaction(db,async tx=>{
    skipped.length=0;
@@ -787,17 +793,17 @@ $('form').onsubmit=async e=>{
    if((old.revision || 0)!==expected)throw new Error('其他人已更新本次對點單，請重新載入');
    const changes=await prepareSpecialWrites(tx,specialPlan,old.items);
    skipped.push(...changes.skipped);
-   tx.set(ref,{...old,hotel,department:dept,inventoryHotel:rows[0].inventoryHotel,...(outlet?{outlet}:{}),sourceDate,targetDate:target,items,notes:old.notes || {},noSendwash:items.length===0,revision:expected+1,submittedAt:new Date().toISOString()});
+   tx.set(ref,{...old,hotel,department:dept,inventoryHotel:specialDept(dept)?'':rows[0].inventoryHotel,...(outlet?{outlet}:{}),sourceDate,targetDate:target,items,notes:old.notes || {},noSendwash:items.length===0,revision:expected+1,submittedAt:new Date().toISOString()});
    writeSpecialChanges(tx,changes);
   });
   shownBatchId=null;batchDrafts.delete(id);await load();
-  const specialNote=skipped.length ? `以下特處品項已有作業紀錄，未更動：${skipped.join('、')}` : specialPlan?.resend ? '特處單已再次傳送，新紀錄已送到洗滌部。' : specialPlan ? '特處單已送到洗滌部。' : '';
+  const specialNote=skipped.length ? `以下特處品項已有作業紀錄，未更動：${skipped.join('、')}` : specialPlan && expected ? '特處單已修改，還沒開始洗滌的品項已更新。' : specialPlan ? '特處單已送到洗滌部。' : '';
   $('message').textContent=(items.length ? '已送出！場內只會確認有填數量的品項。' : '已送出，已登記本次無送洗；之後有送洗可再填寫。')+(specialNote ? '\n'+specialNote : '');
  }catch(e){showError(e);disable(false);rows.forEach((_,i)=>{if($(`qty${i}`))$(`qty${i}`).disabled=locked(current);});}finally{busy=false;}
 };
 try{
  if(!hotel)throw new Error('連結缺少飯店，請從原本簽收單進入');
- const snap=await getDocFromServer(doc(db,'inventory_config','master_template'));if(!snap.exists())throw new Error('找不到品項設定');config=snap.data();settings=core.settings(config.sendwashSettings || [],config.items).filter(r=>r.hotel===hotel);
+ const snap=await getDocFromServer(doc(db,'inventory_config','master_template'));if(!snap.exists())throw new Error('找不到品項設定');config=snap.data();settings=withSpecialRows(core.settings(config.sendwashSettings || [],config.items).filter(r=>r.hotel===hotel));
  if(!settings.length)throw new Error('此飯店尚未設定送洗對點品項');
  $('title').textContent=`${hotel}｜送洗對點單`;
  if(hotel.includes('鼎王')){
