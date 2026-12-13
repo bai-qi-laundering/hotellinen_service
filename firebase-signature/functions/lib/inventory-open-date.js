@@ -28,7 +28,7 @@
     }
     // H2O、花季（含 A/C 館）的制服不受簽收批次鎖。
     // 沒有固定收送的飯店：開單日期不受限，現場自己選。
-    const FREE_DATE_HOTELS = ['雅樂十刻'];
+    const FREE_DATE_HOTELS = ['雅樂十刻', '雅樂廚苑'];
     // 自成一批的部門，但飯店本身被簽收時也一起開下一批（日期照部門自己的收送日）。
     const LINKED_DEPARTMENTS = { 好六: ['特處'], 花季: ['特處'], H2O: ['特處'], 驛館: ['特處'], 捷中正: ['特處'] };
     function usesReceiptLock(base, department) {

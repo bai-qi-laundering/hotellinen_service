@@ -38,6 +38,8 @@ test('H2O and 花季 uniforms are exempt; other uniforms are not', () => {
 
 test('雅樂十刻 has no fixed delivery and is not locked; 好六 and 花季 特處 follow the hotel signature', () => {
     assert.equal(O.batchFor('雅樂十刻', '房務', schedules), null);
+    assert.equal(O.batchFor('雅樂廚苑', '房務', schedules), null);
+    assert.equal(O.batchFor('雅樂廚苑', '餐廳', schedules), null);
     const rows = [{ hotel: '好六', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' },
         { hotel: '花季', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
     assert.deepEqual(O.linkedBatches(O.batchFor('好六', '房務', rows), rows).map(b => b.id), ['好六__特處']);
