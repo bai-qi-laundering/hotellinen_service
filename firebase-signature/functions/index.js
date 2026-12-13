@@ -14,7 +14,7 @@ import { issueStatement, testConnection, voidStatement } from './lib/einvoice-is
 import { deliverStatementEmail, resolveSendMethod } from './lib/statement-delivery.js';
 import { statementPdfBuffer } from './lib/statement-pdf.js';
 import nodemailer from 'nodemailer';
-import { catchUpExpiredOpenDate, handleReceiptWrite, runAutoClose } from './lib/inventory-open-date-service.js';
+import { catchUpExpiredOpenDate, handleReceiptWrite, markNoPickup, runAutoClose } from './lib/inventory-open-date-service.js';
 
 if (BILLING_CRON !== '30 9 1,25,28,29,30,31 * *' || BILLING_TIME_ZONE !== 'Asia/Taipei') {
     throw new Error('結帳排程常數與部署字串不一致');
@@ -89,6 +89,7 @@ export const inventoryOpenDateAutoClose = onSchedule({
     logger.info('inventory_auto_close', {
         closed: result.closed.length,
         expiredAdvanced: result.expiredAdvanced?.length || 0,
+        emptyAdvanced: result.emptyAdvanced?.length || 0,
         skipped: result.skipped?.length || 0,
         failures: result.failures?.length || 0,
     });
@@ -110,6 +111,26 @@ export const inventoryOpenDateCatchUp = onCall({
     } catch (error) {
         logger.error('inventory_open_date_catchup_failed', { batchId, error: error.message });
         throw new HttpsError('failed-precondition', '開放日期沒有改成下一個收送日');
+    }
+});
+
+// 現場按「本日無收回」：不需簽名，開放日期直接改成下一個收送日。有數量的日子會被拒絕。
+export const inventoryOpenDateNoPickup = onCall({
+    region,
+    invoker: 'public',
+    timeoutSeconds: 30,
+    memory: '256MiB',
+    maxInstances: 5,
+}, async request => {
+    const batchId = String(request.data?.batchId || '').trim();
+    const date = String(request.data?.date || '').trim();
+    if (!batchId || !date) throw new HttpsError('invalid-argument', '缺少批次或日期');
+    try {
+        return await markNoPickup({ db, batchId, date, logger });
+    } catch (error) {
+        if (error.userFacing) throw new HttpsError('failed-precondition', error.message);
+        logger.error('inventory_no_pickup_failed', { batchId, date, error: error.message });
+        throw new HttpsError('internal', '無法標示無收回，請稍後再試');
     }
 });
 

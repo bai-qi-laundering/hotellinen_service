@@ -1,7 +1,7 @@
 // Pure state changes for one special_items line. The page persists the upserts.
 
 import { displayItemName } from './special-parser.js';
-import { computeShipDate } from './special-shipdate.js';
+import { computeShipDate } from './special-shipdate.js?v=20261212-sameday';
 import { formatMd, formatTaipeiStamp, taipeiParts } from './special-time.js';
 import {
     WASH_STATUS,
