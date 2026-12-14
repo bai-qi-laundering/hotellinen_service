@@ -368,3 +368,15 @@ test('no-pickup next date uses the existing schedule: daily customers skip Monda
     assert.equal(O.advanceTarget('2026-12-13', batch, daily, '2026-12-12'), '2026-12-15');
     assert.equal(O.advanceTarget('2026-12-10', batch, daily, '2026-12-12'), '2026-12-12');
 });
+
+test('H2O 只看司機簽名；其他飯店任何一方簽名都算', () => {
+    const h2o = O.batchFor('H2O', '中餐', []);
+    const other = O.batchFor('洲際', '房務', []);
+    assert.equal(O.signedFor({ clientSig: 'x' }, h2o), false);
+    assert.equal(O.signedFor({ driverSig: 'y' }, h2o), true);
+    assert.equal(O.signedFor({ clientSig: 'x' }, other), true);
+    assert.equal(O.signatureChange(null, { clientSig: 'x' }, h2o), null);
+    assert.equal(O.signatureChange({ clientSig: 'x' }, { clientSig: 'x', driverSig: 'y' }, h2o).type, 'signed');
+    assert.equal(O.signatureChange({ clientSig: 'x', driverSig: 'y' }, { clientSig: 'x' }, h2o).type, 'removed');
+    assert.equal(O.batchFor('H2O', '制服', []), null);
+});

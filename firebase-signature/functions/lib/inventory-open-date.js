@@ -128,9 +128,15 @@
     // 畫面上的簽名，或系統自動簽收（autoSigned，沒有手寫圖）都算已簽。
     const signed = receipt => !!receipt && !receipt.manualDeletedReceipt &&
         (!!(receipt.clientSig || receipt.driverSig) || receipt.autoSigned === true);
-    // 簽名從無到有＝結單；從有到無（撤銷、刪單）＝退回。其他寫入不動批次。
-    function signatureChange(before, after) {
-        const was = signed(before), now = signed(after);
+    // 只看司機簽名的飯店：飯店方（部門）先簽不算結單，司機收走簽名才開下一批。
+    const DRIVER_SIGN_ONLY = ['H2O'];
+    const driverSignOnly = batch => !!batch && DRIVER_SIGN_ONLY.includes(norm(batch.key));
+    const signedFor = (receipt, batch) => !!receipt && !receipt.manualDeletedReceipt &&
+        (receipt.autoSigned === true || (driverSignOnly(batch) ? !!receipt.driverSig : !!(receipt.clientSig || receipt.driverSig)));
+    // 簽名從無到有＝結單；從有到無（撤銷、刪單）＝退回。其他寫入不動批次。給 batch 時依該批次的規則判斷。
+    function signatureChange(before, after, batch) {
+        const is = batch ? receipt => signedFor(receipt, batch) : signed;
+        const was = is(before), now = is(after);
         if (!was && now) return { type: 'signed', receipt: after };
         if (was && !now) return { type: 'removed', receipt: before };
         return null;
@@ -383,7 +389,7 @@
     const api = {
         TODAY_HOTELS, YESTERDAY_HOTELS, SUMMARY_PATH, STATE_COLLECTION, FREE_DATE_HOTELS, LINKED_DEPARTMENTS, linkedBatches, linkedTo,
         dept, key, norm, usesReceiptLock, receiptBase, scheduleRow, batchFor, day, addDays, parseDays, deliveryStep, isSameDayRule,
-        targetDate, nextOpenDate, nextOpenAfterToday, nextDeliveryOnOrAfter, advanceTarget, filled, signed, signatureChange, advancePatch, revertPatch,
+        targetDate, nextOpenDate, nextOpenAfterToday, nextDeliveryOnOrAfter, advanceTarget, filled, signed, signedFor, DRIVER_SIGN_ONLY, signatureChange, advancePatch, revertPatch,
         closeAt, autoCloseDue, closable, summaryEntry, checkWrite, taipeiToday, openDateExpired, openDateStale,
         inventoryQuantity, inventoryHasQuantity, lineQuantity, receiptHasPositiveItem, replaceOpenDatePatch, describeOpenDateBatches,
         noPickupPatch, emptySheetDue, sheetIsEmpty, recordHasData,

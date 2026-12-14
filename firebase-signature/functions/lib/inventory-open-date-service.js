@@ -46,7 +46,7 @@ export async function advanceBatch({ db, batch, receipt, schedules, now, reason 
 async function revertBatch({ db, batch, receipt, schedules, now, sourceId = batch.id }) {
     // 同一批同一天還有其他有效簽名（另一部門或另一方），批次不退回。
     const sameDay = await db.collection('logistics_records').where('date', '==', O.day(receipt.date)).get();
-    const stillSigned = sameDay.docs.some(doc => doc.id !== receipt.id && O.signed(doc.data()) &&
+    const stillSigned = sameDay.docs.some(doc => doc.id !== receipt.id && O.signedFor(doc.data(), batch) &&
         batchOfReceipt(doc.data(), schedules)?.id === sourceId);
     if (stillSigned) return { changed: false, batch: batch.id, reason: 'same-day-signature' };
     return db.runTransaction(async tx => {
@@ -66,13 +66,18 @@ async function revertBatch({ db, batch, receipt, schedules, now, sourceId = batc
 
 // 物流單寫入。沒有簽名變化的寫入（改數量、備註）直接結束，Firestore 讀取 0 次。
 export async function handleReceiptWrite({ db, id, before, after, now = Date.now() }) {
-    const change = O.signatureChange(before, after);
+    // 先不讀資料就判斷：任何一方或只看司機的規則下都沒有簽名變化，就結束。
+    if (!O.signatureChange(before, after) && !O.signatureChange(before, after, { key: O.DRIVER_SIGN_ONLY[0] }))
+        return { changed: false, reason: 'no-signature-change' };
+    const current = after || before;
+    if (!O.day(current?.date)) return { changed: false, reason: 'no-date' };
+    const schedules = await loadSchedules(db, now);
+    const batch = batchOfReceipt(current, schedules);
+    if (!batch) return { changed: false, reason: 'exempt' };
+    // 依這個批次的規則判斷（H2O 只看司機簽名）。
+    const change = O.signatureChange(before, after, batch);
     if (!change) return { changed: false, reason: 'no-signature-change' };
     const receipt = { ...change.receipt, id };
-    if (!O.day(receipt.date)) return { changed: false, reason: 'no-date' };
-    const schedules = await loadSchedules(db, now);
-    const batch = batchOfReceipt(receipt, schedules);
-    if (!batch) return { changed: false, reason: 'exempt' };
     const linked = O.linkedBatches(batch, schedules);
     if (change.type === 'signed') {
         const result = await advanceBatch({ db, batch, receipt, schedules, now, reason: 'signature' });
@@ -301,7 +306,7 @@ export async function runAutoClose({ db, now = Date.now(), logger = console }) {
                 const batch = batchOfReceipt(found.data(), schedules);
                 try {
                     const receipt = { ...found.data(), id: found.id };
-                    const reason = O.signed(found.data()) ? 'signature' : 'automatic';
+                    const reason = O.signedFor(found.data(), batch) ? 'signature' : 'automatic';
                     const result = await advanceBatch({ db, batch, receipt, schedules, now, reason });
                     if (result.changed) closed.push(result);
                     for (const other of O.linkedBatches(batch, schedules)) {

@@ -467,3 +467,19 @@ test('page catch-up also moves yesterday\'s empty sheet, only after noon and nev
     assert.equal(kept.reason, 'has-quantity');
     assert.equal(f.store.get('inventory_batch_states/禾寓__餐廳').openDate, '2026-12-11');
 });
+
+test('H2O 中餐只有飯店方簽名不推進；司機簽名才推進 H2O 和 H2O 特處', async () => {
+    resetScheduleCache();
+    const rows = [{ hotel: 'H2O', department: '特處', days: [0, 1, 2, 3, 4, 5, 6], rule: '收件後的下一個收送日' }];
+    const f = fakeDb({ 'inventory_config/master_template': { deliverySchedules: rows },
+        'inventory_batch_states/H2O': { latestSignedReceiptDate: '2026-12-13', latestSignedReceiptId: 'p', openDate: '2026-12-14' },
+        'inventory_batch_states/H2O__特處': { latestSignedReceiptDate: '2026-12-13', latestSignedReceiptId: 'p', openDate: '2026-12-14' } });
+    const receipt = { date: '2026-12-14', hotelKeyword: 'H2O', deptName: '中餐', items: [1] };
+    const hotelSigned = await handleReceiptWrite({ db: f.db, id: 'r', before: receipt, after: { ...receipt, clientSig: 'x' }, now: 1 });
+    assert.equal(hotelSigned.reason, 'no-signature-change');
+    assert.equal(f.store.get('inventory_batch_states/H2O').openDate, '2026-12-14');
+    const driverSigned = await handleReceiptWrite({ db: f.db, id: 'r', before: { ...receipt, clientSig: 'x' }, after: { ...receipt, clientSig: 'x', driverSig: 'y' }, now: 2 });
+    assert.equal(driverSigned.changed, true);
+    assert.equal(f.store.get('inventory_config/open_dates').batches['H2O'].openDate, '2026-12-15');
+    assert.equal(f.store.get('inventory_config/open_dates').batches['H2O__特處'].openDate, '2026-12-15');
+});
