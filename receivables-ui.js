@@ -1,6 +1,7 @@
 import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manual-invoice';
 import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-issuer-sheet';
-import {ledger,applyLedger,invoiceState} from './receivables-core.js?v=20261212-editable';
+import {ledger,applyLedger,invoiceState,matchesLedgerFilter,paymentRegistered} from './receivables-core.js?v=20261215-ledger';
+import {buildLedgerWorkbook} from './receivables-export.js?v=20261215-ledger';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
 import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
@@ -48,7 +49,7 @@ function billingMonth(now=new Date()){
  const date=new Date(Date.UTC(parts.year,parts.month-1-(parts.day<=24?1:0),1));
  return date.getUTCFullYear()+'-'+String(date.getUTCMonth()+1).padStart(2,'0');
 }
-root.innerHTML=`<h2>貨款登記</h2><p>金額沿用已寄送的對帳單，單位：新臺幣元。</p><div class="ledger-tools"><label>月份 <input id="ledger-month" type="month" value="${billingMonth()}"></label><input id="ledger-search" placeholder="搜尋飯店" aria-label="搜尋飯店"><select id="ledger-filter" aria-label="篩選"><option value="">全部</option><option>待重寄</option><option>未開票</option><option>開票後有變</option></select><button id="ledger-refresh" type="button">重新整理</button><button id="ledger-einvoice-test" type="button">測試電子發票連線</button></div><div class="ledger-summary" aria-label="本月已寄送帳單統計"><div><span>未開立發票</span><strong id="ledger-uninvoiced">—</strong><span>間</span></div><div><span>未收到款項</span><strong id="ledger-unpaid">—</strong><span>間</span></div></div><p id="ledger-message" role="status"></p><div id="ledger-list"></div><dialog id="ledger-dialog"><form id="ledger-form"><h2 id="ledger-title"></h2><div id="ledger-fields"></div><p id="ledger-error" role="alert"></p><footer><button type="button" id="ledger-cancel">返回</button><button id="ledger-save">儲存</button></footer></form></dialog>`;
+root.innerHTML=`<h2>貨款登記</h2><p>金額沿用已寄送的對帳單，單位：新臺幣元。</p><div class="ledger-tools"><label>月份 <input id="ledger-month" type="month" value="${billingMonth()}"></label><input id="ledger-search" placeholder="搜尋飯店" aria-label="搜尋飯店"><select id="ledger-filter" aria-label="篩選"><option value="">全部</option><option>未開票</option><option>報廢過</option><option>未收款</option><option>已收款</option></select><button id="ledger-export" type="button">匯出 Excel</button><button id="ledger-refresh" type="button">重新整理</button><button id="ledger-einvoice-test" type="button">測試電子發票連線</button></div><div class="ledger-summary" aria-label="本月已寄送帳單統計"><div><span>未開立發票</span><strong id="ledger-uninvoiced">—</strong><span>間</span></div><div><span>未收到款項</span><strong id="ledger-unpaid">—</strong><span>間</span></div></div><p id="ledger-message" role="status"></p><div id="ledger-list"></div><dialog id="ledger-dialog"><form id="ledger-form"><h2 id="ledger-title"></h2><div id="ledger-fields"></div><p id="ledger-error" role="alert"></p><footer><button type="button" id="ledger-cancel">返回</button><button id="ledger-save">儲存</button></footer></form></dialog>`;
 const $=id=>document.getElementById('ledger-'+id);
 async function timeout(p){let t;try{return await Promise.race([p,new Promise((_,r)=>t=setTimeout(()=>r(Error('雲端讀取逾時，請重試。')),20000))]);}finally{clearTimeout(t);}}
 const amountText=n=>Number(n||0).toLocaleString('zh-TW',{maximumFractionDigits:2});
@@ -89,30 +90,35 @@ function invoiceCellHtml(r,l,history,issueTitle){
  const website=r.config.invoiceMethod==='electronic'?'<button data-register-invoice="'+esc(r.c.id)+'" type="button" '+blocked+' title="已在汎宇網站自行開立：登記發票號碼，不會再向汎宇開立。">已在汎宇網站開立，登記號碼</button>':'';
  return '<button data-invoice="'+esc(r.c.id)+'" '+blocked+' title="'+issueTitle+'">開立發票</button>'+website+reason+history;
 }
-function render(){
- if(!available)return;
- renderSummary();
+function listedRows(){
  const month=$('month').value,q=$('search').value.trim().toLowerCase(),filter=$('filter').value;
- const rows=cases.filter(c=>c.endDate?.startsWith(month)&&ledger(c)).map(c=>({name:c.customerKey||c.customerName,c,period:{start:c.startDate,end:c.endDate},status:ledger(c).pending?'待重寄':'已寄送',invoice:invoiceState(c)})).filter(r=>[r.name,r.c?.customerKey,r.c?.customerName].some(n=>ScopedReads.norm(n).includes(ScopedReads.norm(q)))&&(!filter||r.status===filter||r.invoice===filter));
+ const rows=cases.filter(c=>c.endDate?.startsWith(month)&&ledger(c)).map(c=>({name:c.customerKey||c.customerName,c,invoice:invoiceState(c)})).filter(r=>[r.name,r.c?.customerKey,r.c?.customerName].some(n=>ScopedReads.norm(n).includes(ScopedReads.norm(q)))&&matchesLedgerFilter(r.c,filter));
  rows.forEach(r=>{r.config=customerConfig(r.c);});
  rows.sort((a,b)=>{
   const companyRank=r=>{const index=ISSUER_ORDER.indexOf(r.config.issuer);return index<0?ISSUER_ORDER.length:index;};
   return companyRank(a)-companyRank(b)||a.config.issuer.localeCompare(b.config.issuer,'zh-TW')||Number(a.c.endDate.slice(-2))-Number(b.c.endDate.slice(-2))||a.config.order-b.config.order||a.name.localeCompare(b.name,'zh-TW')||a.c.id.localeCompare(b.c.id);
  });
+ return rows;
+}
+function render(){
+ if(!available)return;
+ renderSummary();
+ const rows=listedRows();
  const totals=rows.reduce((sum,r)=>{const l=ledger(r.c);sum.net+=Number(l.snapshot.totals.afterRebate)||0;sum.tax+=Number(l.snapshot.totals.tax)||0;sum.gross+=l.amount;return sum;},{net:0,tax:0,gross:0});
- const footer='<tfoot><tr><th colspan="4">結算總金額</th><td class="ledger-money">'+amountText(totals.net)+'</td><td class="ledger-money">'+amountText(totals.tax)+'</td><td class="ledger-money"><strong>'+amountText(totals.gross)+'</strong></td><td colspan="6"></td></tr></tfoot>';
+ const footer='<tfoot><tr><th colspan="4">結算總金額</th><td class="ledger-money">'+amountText(totals.net)+'</td><td class="ledger-money">'+amountText(totals.tax)+'</td><td class="ledger-money"><strong>'+amountText(totals.gross)+'</strong></td><td colspan="7"></td></tr></tfoot>';
  let previousIssuer='';
- $('list').innerHTML=rows.length?'<div class="ledger-table-scroll"><table class="ledger-table"><colgroup><col style="width:56px"><col style="width:174px"><col style="width:188px"><col style="width:56px"><col style="width:86px"><col style="width:86px"><col style="width:90px"><col style="width:142px"><col style="width:100px"><col style="width:142px"><col style="width:112px"><col style="width:88px"><col style="width:190px"></colgroup><thead><tr>'+['結帳日','客戶','開立發票','付款','未稅','稅金','含稅','入帳日','入帳金額','到期日','票號','銀行','分行'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>{
+ $('list').innerHTML=rows.length?'<div class="ledger-table-scroll"><table class="ledger-table"><colgroup><col style="width:56px"><col style="width:174px"><col style="width:188px"><col style="width:56px"><col style="width:86px"><col style="width:86px"><col style="width:90px"><col style="width:142px"><col style="width:100px"><col style="width:142px"><col style="width:112px"><col style="width:88px"><col style="width:100px"><col style="width:230px"></colgroup><thead><tr>'+['結帳日','客戶','開立發票','付款','未稅','稅金','含稅','入帳日','入帳金額','到期日','票號','銀行','分行','備註'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>{
  const l=ledger(r.c),v=r.c.collectionRecord||{},disabled=l.pending?'disabled':'';
- const field=(key,type='text')=>'<input data-field="'+key+'" type="'+type+'" value="'+esc(v[key]??'')+'" aria-label="'+esc(r.name+' '+({receivedDate:'入帳日',receivedAmount:'入帳金額',dueDate:'支票到期日',chequeNumber:'支票號碼',bank:'銀行',branch:'分行'}[key]||key))+'" '+(type==='number'?'min="0" step="0.01" ':'')+disabled+'>';
+ const field=(key,type='text')=>'<input data-field="'+key+'" type="'+type+'" value="'+esc(v[key]??'')+'" aria-label="'+esc(r.name+' '+({receivedDate:'入帳日',receivedAmount:'入帳金額',dueDate:'支票到期日',chequeNumber:'支票號碼',bank:'銀行',branch:'分行',remark:'備註'}[key]||key))+'" '+(key==='remark'?'maxlength="300" ':'')+(type==='number'?'min="0" step="0.01" ':'')+disabled+'>';
  const title=l.snapshot.profile?.name||r.config.title||r.c.customerName||'';
  const company=r.config.invoiceMethod==='manual'?r.config.issuer+'（手開）':r.config.issuer;
- const heading=previousIssuer!==r.config.issuer?'<tr class="ledger-company"><th colspan="13">'+esc(company)+'</th></tr>':'';
+ const heading=previousIssuer!==r.config.issuer?'<tr class="ledger-company"><th colspan="14">'+esc(company)+'</th></tr>':'';
  previousIssuer=r.config.issuer;
  const history=(r.c.invoiceHistory||[]).length?'<details><summary>作廢紀錄</summary>'+r.c.invoiceHistory.map(h=>'<p>'+esc(h.number)+' · '+esc(h.voidDate||h.at?.slice(0,10)||'')+'<br>'+esc(h.reason)+'</p>').join('')+'</details>':'';
  const issueTitle=r.config.error?r.config.error:r.config.invoiceMethod==='manual'?'手開發票：打開三聯式照抄，再登記手寫發票號碼。不會向汎宇開立。':'確認後向汎宇開立 B2B 電子發票';
  const invoiceCell=invoiceCellHtml(r,l,history,issueTitle);
- return heading+'<tr data-case="'+esc(r.c.id)+'" class="'+(l.pending?'ledger-pending':'')+'"><td class="ledger-settlement">'+esc(settlementLabel(r.c))+'</td><td class="ledger-customer"><strong>'+esc(r.name)+'</strong><small>'+esc(title)+'</small></td><td>'+invoiceCell+'</td><td class="ledger-payment">'+esc(r.config.method==='transfer'?'匯款':r.config.method==='cheque'?'支票':'未設定')+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.afterRebate)+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.tax)+'</td><td class="ledger-money"><strong>'+amountText(l.amount)+'</strong></td><td>'+field('receivedDate','date')+'</td><td>'+field('receivedAmount','number')+'</td><td>'+field('dueDate','date')+'</td><td>'+field('chequeNumber')+'</td><td>'+field('bank')+'</td><td>'+field('branch')+'<button data-collection="'+esc(r.c.id)+'" '+disabled+'>儲存</button><button data-delete="'+esc(r.c.id)+'" type="button">刪除</button><small class="ledger-row-status" role="status"></small></td></tr>';
+ const paid=paymentRegistered(r.c);
+ return heading+'<tr data-case="'+esc(r.c.id)+'" class="'+[l.pending?'ledger-pending':'',paid?'ledger-paid':''].filter(Boolean).join(' ')+'"><td class="ledger-settlement">'+esc(settlementLabel(r.c))+'</td><td class="ledger-customer"><strong>'+esc(r.name)+'</strong><small>'+esc(title)+'</small></td><td>'+invoiceCell+'</td><td class="ledger-payment">'+esc(r.config.method==='transfer'?'匯款':r.config.method==='cheque'?'支票':'未設定')+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.afterRebate)+'</td><td class="ledger-money">'+amountText(l.snapshot.totals.tax)+'</td><td class="ledger-money"><strong>'+amountText(l.amount)+'</strong></td><td>'+field('receivedDate','date')+'</td><td>'+field('receivedAmount','number')+'</td><td>'+field('dueDate','date')+'</td><td>'+field('chequeNumber')+'</td><td>'+field('bank')+'</td><td>'+field('branch')+'</td><td class="ledger-remark">'+field('remark')+'<button data-collection="'+esc(r.c.id)+'" '+disabled+'>儲存</button><button data-delete="'+esc(r.c.id)+'" type="button">刪除</button><small class="ledger-row-status" role="status"></small></td></tr>';
  }).join('')+'</tbody>'+footer+'</table></div>':'<p>此條件沒有紀錄。</p>';
  $('list').querySelectorAll('[data-invoice]').forEach(b=>b.onclick=()=>open(b.dataset.invoice,'invoice'));
  $('list').querySelectorAll('[data-register-invoice]').forEach(b=>b.onclick=()=>open(b.dataset.registerInvoice,'registerInvoice'));
@@ -145,7 +151,7 @@ async function saveCollection(button){
    saved=applyLedger({id,...snap.data()},l.version,'collection',payload,new Date().toISOString());
    tx.set(ref,saved);
   });
-  cases=cases.map(item=>item.id===id?saved:item);status.textContent='已儲存';renderSummary();
+  cases=cases.map(item=>item.id===id?saved:item);row.classList.toggle('ledger-paid',paymentRegistered(saved));status.textContent='已儲存';renderSummary();
  }catch(error){status.textContent=error.message||'儲存失敗，請重試';}
  finally{button.disabled=false;}
 }
@@ -310,7 +316,29 @@ $('einvoice-test').onclick=async()=>{
  }catch(error){alert(callableMessage(error));}
  finally{button.disabled=false;}
 };
-let searchTimer;$('search').oninput=event=>{if(event.isComposing)return;clearTimeout(searchTimer);searchTimer=setTimeout(reload,450);};$('filter').onchange=render;$('month').onchange=reload;$('refresh').onclick=reload;
+function exportLedger(){
+ if(!available)return;
+ const rows=listedRows();
+ if(!rows.length){$('message').textContent='此條件沒有可匯出的紀錄。';return;}
+ const filter=$('filter').value,month=$('month').value;
+ const XLSX=globalThis.XLSX;
+ if(!XLSX?.writeFile){$('message').textContent='Excel 元件尚未載入，請重新整理後再匯出。';return;}
+ const records=rows.map(r=>{
+  const l=ledger(r.c),v=r.c.collectionRecord||{},amount=v.receivedAmount;
+  const received=amount===''||amount==null?'':Number(amount);
+  return {
+   settlement:settlementLabel(r.c),customer:r.name||'',title:l.snapshot.profile?.name||r.config.title||r.c.customerName||'',issuer:r.config.issuer||'',
+   invoiceState:r.invoice,invoiceNumber:l.invoice?.number||r.c.invoiceNumber||'',payment:r.config.method==='transfer'?'匯款':r.config.method==='cheque'?'支票':'未設定',
+   net:Number(l.snapshot.totals.afterRebate)||0,tax:Number(l.snapshot.totals.tax)||0,gross:Number(l.amount)||0,
+   receivedDate:v.receivedDate||'',receivedAmount:Number.isFinite(received)?received:'',dueDate:v.dueDate||'',
+   chequeNumber:v.chequeNumber||'',bank:v.bank||'',branch:v.branch||'',remark:v.remark||'',
+  };
+ });
+ const label=filter||'全部';
+ const stamp=String(month||'').replace('-','')||'月份';
+ XLSX.writeFile(buildLedgerWorkbook(XLSX,records),`貨款登記_${stamp}_${label}.xlsx`);
+}
+let searchTimer;$('search').oninput=event=>{if(event.isComposing)return;clearTimeout(searchTimer);searchTimer=setTimeout(reload,450);};$('filter').onchange=render;$('month').onchange=reload;$('refresh').onclick=reload;$('export').onclick=exportLedger;
 window.addEventListener('message',e=>{if(e.origin===location.origin&&['baiqi-refresh-statements','baiqi-ledger-updated'].includes(e.data?.type))reload();});
 window.addEventListener('baiqi-sent-registered',reload);
 reload();

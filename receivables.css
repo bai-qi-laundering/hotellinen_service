@@ -107,3 +107,17 @@
 #receivables .ledger-table .ledger-customer small{max-width:162px}
 #receivables .ledger-table td:last-child input{width:110px}
 @media(max-width:600px){#receivables .ledger-table thead th:nth-child(2){left:auto}}
+
+/* Paid rows and the remarks column. Light green stays readable on iPhone, including dark mode. */
+#receivables{color-scheme:light}
+#receivables .ledger-table{width:1650px;min-width:1650px}
+#receivables .ledger-table tr.ledger-paid>td{background:#dff3e4!important;color:#1c3b2c}
+#receivables .ledger-table tr.ledger-paid>td:first-child{box-shadow:inset 4px 0 0 #2f7d4a}
+#receivables .ledger-table tr.ledger-paid>td small{color:#3d5c4a}
+#receivables .ledger-table tr.ledger-paid input,#receivables .ledger-table tr.ledger-paid select{background:#fff;color:#1c3b2c}
+#receivables .ledger-table td.ledger-remark input{width:100%;min-width:0}
+#receivables .ledger-table td.ledger-remark button{margin:6px 4px 0 0}
+@media(max-width:600px){
+ #receivables .ledger-table tr.ledger-paid>td{background:#dff3e4!important;color:#1c3b2c}
+ #receivables .ledger-table td.ledger-remark input{font-size:16px}
+}

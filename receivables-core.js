@@ -18,6 +18,30 @@ export function invoiceState(c) {
  if(c.invoiceRecord||c.invoiceStatus==='invoiced')return Number(c.invoicedVersion)===Number(c.latestVersion)?'已開票':'開票後有變';
  return '未開票';
 }
+// 入帳金額已儲存且大於零。空白、零、只填銀行或分行都不算已收款。
+export function paymentRegistered(c) {
+ const amount=c?.collectionRecord?.receivedAmount;
+ if(amount==null||String(amount).trim()==='')return false;
+ const value=Number(amount);
+ return Number.isFinite(value)&&value>0;
+}
+// 作廢紀錄在 statement_cases.invoiceHistory（貨款登記「登記已作廢」與汎宇作廢 markVoided 都會寫入）。
+// 版本上的 voidedAt 是同一件事的備份，歷史被清掉時仍算報廢過。之後重開的發票也仍算報廢過。
+export function invoiceEverVoided(c) {
+ if(!c)return false;
+ if((c.invoiceHistory||[]).some(entry=>entry&&(String(entry.number||'').trim()||entry.voidDate||entry.at||String(entry.reason||'').trim())))return true;
+ return (c.versions||[]).some(version=>version?.voidedAt);
+}
+export function matchesLedgerFilter(c,filter) {
+ if(!filter||filter==='全部')return true;
+ const state=invoiceState(c);
+ const invoiced=state==='已開票'||state==='開票後有變';
+ if(filter==='未開票')return state==='未開票';
+ if(filter==='報廢過')return invoiceEverVoided(c);
+ if(filter==='未收款')return invoiced&&!paymentRegistered(c);
+ if(filter==='已收款')return paymentRegistered(c);
+ return false;
+}
 function resolvedGroup(name, groups={}) {
  return settlementGroup(name, groups);
 }
@@ -55,9 +79,10 @@ export function applyLedger(c,expected,action,payload,now) {
  }
  if(!l||l.pending||l.version!==Number(expected))throw Error('帳單已更新或尚未寄出，請先寄送最新版本並重新整理。');
  if(action==='collection'){
-  const allowed=['issuer','paymentMethod','receivedDate','receivedAmount','dueDate','chequeNumber','bank','branch','reconciliationRequired'];
+  const allowed=['issuer','paymentMethod','receivedDate','receivedAmount','dueDate','chequeNumber','bank','branch','reconciliationRequired','remark'];
   const details={...(out.collectionRecord||{})};
   for(const key of allowed) if(Object.prototype.hasOwnProperty.call(payload,key)) details[key]=String(payload[key]??'').trim();
+  if((details.remark||'').length>300)throw Error('備註請在 300 字以內。');
   if(!['','transfer','cheque'].includes(details.paymentMethod||''))throw Error('請選擇匯款或支票。');
   if(!['','yes','no'].includes(details.reconciliationRequired||''))throw Error('對帳設定不正確。');
   for(const key of ['receivedDate','dueDate']) if(details[key]&&!/^\d{4}-\d{2}-\d{2}$/.test(details[key]))throw Error('日期格式不正確。');
