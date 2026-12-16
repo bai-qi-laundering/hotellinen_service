@@ -55,6 +55,17 @@ const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) proc
   await page.waitForTimeout(800);
   const recon = await page.evaluate(() => document.getElementById('reconResult').textContent);
   check(recon.includes('特處被套') && recon.includes('3'), '填寫紀錄 shows the day with the modified quantity');
+  // 未回：床單已在撐開（5→實際 1 件）、被套 3 件待洗滌；再放一件已送出的，不算。
+  await page.evaluate(() => { window.__fs.set('special_items/done', { hotel: '好六', receivedDate: '2026-12-13', item: '特處足巾', qty: 4, status: '已送出' }); });
+  await page.evaluate(() => { document.getElementById('btnRunReconcile').click(); });
+  await page.waitForTimeout(800);
+  const out = await page.evaluate(() => ({
+    card: [...document.querySelectorAll('.recon-card')].find(c => c.textContent.includes('特處未回件數'))?.querySelector('.num')?.textContent,
+    rows: [...document.querySelectorAll('table[data-outstanding] tbody tr')].map(tr => [...tr.cells].map(td => td.textContent)),
+    daily: document.querySelector('.daily-outstanding')?.textContent || '' }));
+  check(out.card === '4', '特處未回件數 card counts items not yet sent back: ' + out.card);
+  check(JSON.stringify(out.rows) === JSON.stringify([['特處床單', '1', '1'], ['特處被套', '3', '3']]), 'outstanding table by item and day: ' + JSON.stringify(out.rows));
+  check(out.daily.includes('特處床單 1（撐開 1）') && out.daily.includes('特處被套 3（洗滌 3）') && !out.daily.includes('足巾'), 'the day card lists where the items are: ' + out.daily);
   check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 3)));
   await browser.close(); server.close();
 })().catch(e => { console.error(e); process.exit(1); });

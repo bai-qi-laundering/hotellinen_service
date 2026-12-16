@@ -153,7 +153,7 @@ table.recon-table tfoot th:first-child{background:#eff6ff}
 <script src="firebase-guard.js?v=20261212-guard"></script><script src="sendwash-core.js?v=20261212-sameday"></script>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js';
-import {getFirestore,doc,getDoc as getDocFromServer,runTransaction} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-lite.js';
+import {getFirestore,doc,getDoc as getDocFromServer,runTransaction,collection,query,where,getDocs} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-lite.js';
 const db=getFirestore(initializeApp({apiKey:'AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4',authDomain:'hotel-inventory-3a1ad.firebaseapp.com',projectId:'hotel-inventory-3a1ad',storageBucket:'hotel-inventory-3a1ad.firebasestorage.app',messagingSenderId:'363844184412',appId:'1:363844184412:web:66cdd6425d53bde75f3999'}));
 const core=window.SendwashCore,$=id=>document.getElementById(id),params=new URLSearchParams(location.search),hotel=params.get('hotel');
 let config,settings,rows=[],current=null,busy=false,sequence=0,activeOutlet='',currentMode='entry',lastReconData=null;
@@ -403,6 +403,20 @@ async function loadReconcile(){
    }
   });
 
+  // 特處：同一段送洗日的特處品項，還沒由辦公室送出的就是「未回」。
+  let outstanding=null,outstandingError='';
+  if(specialDept(dept)){
+   try{
+    const mod=await import('./special-outstanding.js?v=20261216-outstanding');
+    const docs=[];
+    for(let i=0;i<dateList.length;i+=30){
+     const snap=await getDocs(query(collection(db,'special_items'),where('hotel','==',hotel),where('receivedDate','in',dateList.slice(i,i+30))));
+     snap.forEach(row=>docs.push(row.data()));
+    }
+    outstanding={...mod.summarizeOutstanding(docs),stageText:mod.stageText};
+   }catch(error){outstandingError='特處未回品項讀取失敗：'+(error.message || error);}
+  }
+
   const itemMap=new Map();
   baseRows.forEach(r=>itemMap.set(r.item,{item:r.item,unit:r.unit || '件'}));
   records.forEach(rec=>{
@@ -475,8 +489,10 @@ async function loadReconcile(){
    <div class="recon-card"><div class="lbl">已填單天數</div><div class="num">${records.length} 天</div></div>
    <div class="recon-card"><div class="lbl">有送洗天數</div><div class="num">${activeRecordCount} 天</div></div>
    <div class="recon-card"><div class="lbl">飯店填寫總件數</div><div class="num">${grandTotalQty.toLocaleString()}</div></div>
+   ${outstanding?`<div class="recon-card"><div class="lbl">特處未回件數</div><div class="num" style="color:${outstanding.total?'#b91c1c':'#15803d'}">${outstanding.total.toLocaleString()}</div></div>`:''}
   `;
   container.append(cards);
+  if(outstandingError){const warn=document.createElement('p');warn.className='muted';warn.textContent=outstandingError;container.append(warn);}
 
   // 2. 品項 × 送洗日期 飯店填寫總表
   const wrap=document.createElement('div');
@@ -557,6 +573,39 @@ async function loadReconcile(){
   wrap.append(tbl);
   container.append(wrap);
 
+  // 特處未回品項：品項 × 送洗日，還沒由辦公室送出的件數與目前在哪一站。
+  if(outstanding){
+   const title=document.createElement('h3');
+   title.style.cssText='margin:24px 0 10px;font-size:21px;color:#b91c1c';
+   title.textContent='🧺 特處未回品項（還沒由辦公室送出）';
+   container.append(title);
+   const dates=filledDates.filter(d=>outstanding.byDate.has(d));
+   if(!outstanding.total){
+    const ok=document.createElement('p');ok.className='muted';ok.textContent='這段期間送洗的特處都已送回。';container.append(ok);
+   }else{
+    const owrap=document.createElement('div');owrap.className='table-wrap';
+    const otbl=document.createElement('table');otbl.className='recon-table';otbl.dataset.outstanding='1';
+    const head=document.createElement('tr');
+    ['品項','未回合計',...dates.map(d=>d.slice(5).replace('-','/'))].forEach((text,i)=>{const th=document.createElement('th');th.textContent=text;if(i===1)th.className='col-total';head.append(th);});
+    const othead=document.createElement('thead');othead.append(head);otbl.append(othead);
+    const obody=document.createElement('tbody');
+    outstanding.items.forEach(item=>{
+     const tr=document.createElement('tr');
+     const name=document.createElement('td');name.textContent=item;tr.append(name);
+     const sum=dates.reduce((acc,d)=>acc+(outstanding.byDate.get(d)?.get(item)?.qty || 0),0);
+     const total=document.createElement('td');total.className='col-total';total.textContent=sum.toLocaleString();tr.append(total);
+     dates.forEach(d=>{
+      const row=outstanding.byDate.get(d)?.get(item),td=document.createElement('td');
+      if(!row){td.className='zero-cell';td.textContent='—';}
+      else{td.textContent=row.qty.toLocaleString();td.style.fontWeight='700';td.title=outstanding.stageText(row.stages);}
+      tr.append(td);
+     });
+     if(sum)obody.append(tr);
+    });
+    otbl.append(obody);owrap.append(otbl);container.append(owrap);
+   }
+  }
+
   // 3. 逐日填寫紀錄明細卡片（附帶一鍵跳轉修改與改為無送洗按鈕）
   const listTitle=document.createElement('h3');
   listTitle.style.cssText='margin:24px 0 10px;font-size:21px;color:#1e3a8a';
@@ -624,6 +673,14 @@ async function loadReconcile(){
     });
    }
    box.append(chips);
+   const pending=outstanding?.byDate.get(rec.sourceDate);
+   if(pending?.size){
+    const line=document.createElement('div');
+    line.className='daily-outstanding';
+    line.style.cssText='margin-top:8px;font-weight:700;color:#b91c1c';
+    line.textContent='未回：'+[...pending.values()].map(row=>`${row.item} ${row.qty}（${outstanding.stageText(row.stages)}）`).join('、');
+    box.append(line);
+   }
    dailyList.append(box);
   });
   container.append(dailyList);
