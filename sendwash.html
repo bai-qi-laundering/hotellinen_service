@@ -577,7 +577,7 @@ async function loadReconcile(){
   if(outstanding){
    const title=document.createElement('h3');
    title.style.cssText='margin:24px 0 10px;font-size:21px;color:#b91c1c';
-   title.textContent='🧺 特處未回品項（還沒由辦公室送出）';
+   title.textContent='🧺 特處未回品項';
    container.append(title);
    const dates=filledDates.filter(d=>outstanding.byDate.has(d));
    if(!outstanding.total){
