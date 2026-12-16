@@ -132,7 +132,6 @@
         let officeChecked = new Set();
         let officeHistoryOpen = false;
         let officeActual = {};
-        let washActual = {};
         let popupSlip = null;
         const deptCopy = {
             wash: '同一家飯店、同一個日期一起簽名。退回的單掛在退回日，飯店送出日留在每一列。',
@@ -668,11 +667,11 @@
                 ${returnWashBlock(doc)}`;
             requestAnimationFrame(() => { foldPad = setupPad(document.getElementById('foldCanvas')); });
         }
+        // 洗滌只簽名收下，數量照飯店送來的，不能在這裡改（撐開、摺疊、辦公室照舊可以調整）。
         function paintWash(lines) {
             const actions = document.getElementById('popupActions');
             const rows = lines.map(line => {
-                const actual = washActual[line.id] ?? line.qty;
-                return `<div class="py-3 border-b" data-wash-line="${esc(line.id)}"><div class="flex items-center justify-between gap-2"><span class="font-black text-lg">${esc(line.item)}</span><span class="font-bold text-slate-500">對點 ${line.expectedQty ?? line.qty}</span></div>${lineTrail(line)}<div class="flex items-center gap-3 mt-2"><span class="font-black">實點</span><button type="button" class="step-btn" data-action="wash-step" data-id="${esc(line.id)}" data-dir="-1">－</button><b class="text-2xl w-10 text-center" data-wash-qty="${esc(line.id)}">${actual}</b><button type="button" class="step-btn" data-action="wash-step" data-id="${esc(line.id)}" data-dir="1">＋</button></div></div>`;
+                return `<div class="py-3 border-b" data-wash-line="${esc(line.id)}"><div class="flex items-center justify-between gap-2"><span class="font-black text-lg">${esc(line.item)}</span><span class="font-black text-2xl" data-wash-qty="${esc(line.id)}">${line.qty}</span></div>${lineTrail(line)}</div>`;
             }).join('');
             actions.innerHTML = `${rows}<div class="flex justify-between items-center mt-3"><span class="font-black">洗滌簽名</span><button type="button" data-action="clear-fold" class="text-sm font-black text-red-600">清除</button></div><canvas id="foldCanvas" class="sign-canvas" data-testid="sign-pad"></canvas><button type="button" data-action="confirm-wash" class="w-full mt-3 py-4 rounded-xl bg-green-700 text-white font-black text-lg">簽名收下</button>`;
             requestAnimationFrame(() => { foldPad = setupPad(document.getElementById('foldCanvas')); });
@@ -822,8 +821,6 @@
             if (!lines.length) return;
             popupSlip = key;
             popupId = null;
-            washActual = {};
-            for (const line of lines) washActual[line.id] = line.qty;
             document.getElementById('popupTitle').textContent = `${lines[0].hotel}・一起收下`;
             document.getElementById('popupDate').textContent = lines[0].returnDate ? `退回日 ${formatMd(lines[0].returnDate)}` : `飯店送出 ${formatMd(lines[0].receivedDate)}`;
             document.getElementById('popupBadge').textContent = '';
@@ -831,14 +828,6 @@
             paintWash(lines);
             document.querySelector('[data-action="close-popup"]').textContent = '取消';
             document.getElementById('itemPopup').classList.remove('hidden');
-        }
-        function stepWash(id, dir) {
-            const line = docs.find(item => item.id === id);
-            if (!line) return;
-            const next = Math.max(0, (washActual[id] ?? line.qty) + dir);
-            washActual[id] = next;
-            const label = document.querySelector(`[data-wash-qty="${CSS.escape(id)}"]`);
-            if (label) label.textContent = String(next);
         }
         async function confirmWash() {
             if (saving || !popupSlip) return;
@@ -849,12 +838,11 @@
                 startSaving();
                 const time = new Date().toISOString();
                 const signature = await storeSignature(foldPad.dataUrl(), lines[0].id, 'wash');
-                const applied = signWashBatch(docs, lines.map(item => item.id), { signature, time, actuals: washActual });
+                const applied = signWashBatch(docs, lines.map(item => item.id), { signature, time });
                 await persist(applied.upserts);
                 docs = applied.docs;
-                const flagged = applied.upserts.filter(item => item.discrepancyOpen).map(item => item.item);
                 dismissItemPopup();
-                toast(flagged.length ? `已收下，數量不符：${flagged.join('、')}` : '已收下');
+                toast('已收下');
                 submitted = true;
             } catch (error) {
                 toast(error.message || '簽名沒有存好');
@@ -996,7 +984,6 @@
             else if (action === 'confirm-wash') confirmWash();
             else if (action === 'confirm-return') confirmReturn();
             else if (action === 'open-wash') openWash(button.dataset.slip);
-            else if (action === 'wash-step') stepWash(button.dataset.id, Number(button.dataset.dir));
             else if (action === 'office-check') toggleOfficeCheck(button.dataset.id);
             else if (action === 'office-step') stepOffice(button.dataset.id, Number(button.dataset.dir));
             else if (action === 'pick-reason') { reason = button.dataset.reason; paintReason(); }
