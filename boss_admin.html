@@ -416,7 +416,7 @@
         import { receiptPatch } from './receipt-quantity-sync.js?v=20261126-finance';
         import { isRestaurant, outletKey, restaurantInventoryRows, correctedOutletGroups, outletCorrectionPatch } from './outlet-corrections.js?v=20261112';
         import { formatMd, formatTaipeiStamp } from './special-time.js?v=20261027-special';
-        import { reworkHistoryText, deleteItem } from './special-flow.js?v=20261204-special-open';
+        import { reworkHistoryText, deleteItem, unsendItem } from './special-flow.js?v=20261219-unsend';
         import { SPECIAL_IN_PROGRESS_STATUSES } from './special-status.js?v=20261204-special-open';
         import { mergeSpecialDocs, partitionSpecialRows, specialHotelChoices, specialItemChoices, normalizeSpecialItem, receivedInRange, isSpecialInProgress, specialHotelMatches } from './special-admin-filter.js?v=20261204-special-open';
         import { parseRouteSheet, parseScheduleSheet, planDriverWritebacks, commitDriverWritebacks, driverChoicePatch, driverWritebackFields, copiedDriverFields, storedDriverSource, driverStatusLabels, isDriverPerformanceExcluded, RESTORE_SCHEDULE_CHOICE, MANUAL_UNASSIGNED_CHOICE } from './driver-attribution.js?v=20261113-unsigned-lock';
@@ -2570,7 +2570,17 @@
         window.deleteRecord = async function(collectionName, docId, e, category, item, dateStr) {
             if(e) e.stopPropagation();
             const isLogistics = collectionName === 'logistics_records';
-            const confirmMsg = isLogistics
+            // 特處辦公室送出的盤點數量：刪除後那些特處品項退回辦公室、還沒送出。
+            let specialSources = [];
+            if (collectionName === 'inventory_records') {
+                try {
+                    const current = await getDocFromServer(doc(db, 'inventory_records', docId));
+                    specialSources = current.exists() ? (current.data().specialSourceIds || []) : [];
+                } catch (error) { console.warn('讀取特處來源失敗', error); }
+            }
+            const confirmMsg = specialSources.length
+                ? `⚠️ 這筆是特處辦公室送出的盤點數量（來自 ${specialSources.length} 筆特處品項）。\n\n刪除後，其中已送出的特處品項會退回特處辦公室，變成「還沒送出」，辦公室可以重新送出。\n\n確定刪除？`
+                : isLogistics
                 ? `⚠️ 確定要刪除此張物流單據嗎？\n\n刪除後重新載入將不再出現！\n（💡 原單明細已安全備份，若誤刪可點上方「🔄 撈回誤刪單據」完整救回）`
                 : `⚠️ 警告：您確定要永久刪除這筆紀錄嗎？\n刪除後將無法復原！`;
             const confirmDelete = await customConfirm(confirmMsg);
@@ -2632,6 +2642,30 @@
                     applyLogFilters();
                     // 盤點日期由雲端函式依簽名刪除自動退回；無法退回時「盤點開放日期」會標示待核對。
                     showToast('🗑️ 物流單據已刪除（可從誤刪救援撈回），盤點日期由雲端自動退回');
+                } else if (collectionName === 'inventory_records') {
+                    // 盤點紀錄和它的特處來源在同一次寫入：刪紀錄，已送出的特處退回辦公室。
+                    const time = new Date().toISOString();
+                    const returned = await runTransaction(db, async tx => {
+                        const ref = doc(db, 'inventory_records', docId);
+                        const snap = await tx.get(ref);
+                        const ids = snap.exists() ? (snap.data().specialSourceIds || []) : [];
+                        const refs = ids.map(id => doc(db, 'special_items', id));
+                        const specials = await Promise.all(refs.map(itemRef => tx.get(itemRef)));
+                        const back = [];
+                        specials.forEach((itemSnap, index) => {
+                            if (!itemSnap.exists()) return;
+                            const next = unsendItem({ id: itemSnap.id, history: [], ...itemSnap.data() }, { time });
+                            if (!next) return;
+                            tx.set(refs[index], { status: next.status, qty: next.qty, officeSignature: '', sentAt: '', shipDate: '', shipRule: '',
+                                officeCheckedAt: '', officeReceived: null, officeQtyFlag: false, history: next.history }, { merge: true });
+                            back.push(next.item);
+                        });
+                        if (snap.exists()) tx.delete(ref);
+                        return back;
+                    });
+                    showToast(returned.length ? `🗑️ 已刪除，${returned.length} 件特處退回辦公室（還沒送出）` : "🗑️ 紀錄已成功刪除！");
+                    invRecords = invRecords.filter(r => r.docId !== docId);
+                    applyInvFilters();
                 } else {
                     await deleteDoc(doc(db, collectionName, docId));
                     showToast("🗑️ 紀錄已成功刪除！");

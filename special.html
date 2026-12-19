@@ -631,7 +631,7 @@
         }
         function historyHtml(doc) {
             if (!doc) return '<p>尚無紀錄</p>';
-            const label = { created: '寫入', rework: '退回重工', signed: '摺疊送到辦公室', split: '拆分', sent: '辦公室送出', edited: '修改', deleted: '刪除', resigned: '重新簽名', washed: '洗滌簽收', spread: '撐開簽名', 'return-wash': '退回洗滌', 'office-qty': '辦公室實收不同', 'discrepancy-ack': '辦公室知道數量不符' };
+            const label = { created: '寫入', rework: '退回重工', signed: '摺疊送到辦公室', split: '拆分', sent: '辦公室送出', unsent: '退回辦公室', edited: '修改', deleted: '刪除', resigned: '重新簽名', washed: '洗滌簽收', spread: '撐開簽名', 'return-wash': '退回洗滌', 'office-qty': '辦公室實收不同', 'discrepancy-ack': '辦公室知道數量不符' };
             const rounds = [];
             for (const event of doc.history || []) {
                 const round = event.round || 1;

@@ -457,3 +457,18 @@ test('partial return from a signed item conserves quantity; sent documents remai
     assert.equal(result.docs.find(r => r.status === '重工中').foldSignature, '');
     assert.throws(() => reworkItem([{...signed.docs[0], status: '已送出'}], created.docs[0].id, {reworkQty: 3, reason: '其他', time: '2026-11-16T04:00:00Z'}), /已送出/);
 });
+
+test('盤點後台刪除後退回辦公室：已送出改回已簽名、清掉送出資料，辦公室改過的數量回到摺疊數量', async () => {
+    const { unsendItem } = await import('./special-flow.js');
+    const sent = { id: 'a', item: '特處床單', qty: 1, foldedQty: 2, officeQtyFlag: true, officeReceived: 1, status: '已送出', sentAt: 't', officeSignature: 'sig',
+        shipDate: '2026-12-19', shipRule: 'r', officeCheckedAt: 't', round: 1, history: [{ type: 'sent', time: 't' }] };
+    const back = unsendItem(sent, { time: 'now' });
+    assert.equal(back.status, '已簽名');
+    assert.equal(back.qty, 2);
+    assert.deepEqual([back.sentAt, back.officeSignature, back.shipDate, back.officeQtyFlag], ['', '', '', false]);
+    assert.equal(back.history.at(-1).type, 'unsent');
+    assert.equal(sent.status, '已送出');
+    assert.equal(unsendItem({ ...sent, status: '待洗滌' }, { time: 'now' }), null);
+    assert.equal(unsendItem({ ...sent, deleted: true }, { time: 'now' }), null);
+    assert.equal(unsendItem({ ...sent, officeQtyFlag: false, qty: 3 }, { time: 'now' }).qty, 3);
+});

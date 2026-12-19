@@ -580,6 +580,25 @@ export function officeQtyFlags(docs, ids, received = {}) {
     return flags;
 }
 
+// 盤點後台刪除辦公室送出的盤點數量時：這件退回辦公室、還沒送出，辦公室可以重新送出。
+// 只處理「已送出」的品項；其他狀態（已退回洗滌、已刪除）回傳 null，不動。
+export function unsendItem(doc, { time, reason = '盤點後台刪除，退回辦公室' } = {}) {
+    if (!doc || doc.deleted || doc.status !== SENT_STATUS) return null;
+    if (!time) throw new Error('缺少時間');
+    const next = clone(doc);
+    if (next.officeQtyFlag && Number.isInteger(next.foldedQty)) next.qty = next.foldedQty;
+    next.status = SIGNED_STATUS;
+    next.officeSignature = '';
+    next.sentAt = '';
+    next.shipDate = '';
+    next.shipRule = '';
+    next.officeCheckedAt = '';
+    next.officeReceived = null;
+    next.officeQtyFlag = false;
+    next.history.push({ type: 'unsent', time, qty: next.qty, reason, round: next.round || 1 });
+    return next;
+}
+
 export function sendSheet(docs, ids, { signature, time, schedules, received } = {}) {
     if (!signature) throw new Error('請先簽名');
     if (!time) throw new Error('缺少送出時間');
