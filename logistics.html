@@ -432,7 +432,10 @@
             const departments = [...new Set(sendwashSettings.filter(r => r.hotel === currentHotel).map(r => r.department))];
             // 特處的送洗單（含 LINE 送的）不需試算表設定：盤點範本有這間的特處就顯示入口。
             const special = d => ['特處','特處部'].includes(String(d || '').normalize('NFKC').replace(/\s+/g, ''));
-            if (!departments.some(special) && masterTemplate.some(t => t.baseName === currentHotel && special(t.deptName))) departments.push('特處');
+            // 分館自己有特處時（花季Ａ館），特處都寫進分館，母飯店（花季）不另顯示特處入口。
+            const branches = currentHotel === '日航' ? [] : [...new Set(masterTemplate.filter(t => special(t.deptName) &&
+                FlowerReceipts.statementParent(t.baseName) === currentHotel).map(t => t.baseName))];
+            if (!branches.length && !departments.some(special) && masterTemplate.some(t => t.baseName === currentHotel && special(t.deptName))) departments.push('特處');
             departments.forEach(dept => {
                 if ([...document.querySelectorAll('[data-sendwash-dept]')].some(el => el.dataset.sendwashDept === dept)) return;
                 const link = document.createElement('a');
@@ -446,9 +449,7 @@
             });
             // 分館自己的特處（花季Ａ館｜特處）不能併進母飯店的特處：另開一個入口，寫進分館。
             // 日航休閒中心的特處上面已有自己的入口。
-            if (currentHotel !== '日航') {
-                const branches = [...new Set(masterTemplate.filter(t => special(t.deptName) &&
-                    FlowerReceipts.statementParent(t.baseName) === currentHotel).map(t => t.baseName))];
+            {
                 branches.forEach(base => {
                     const link = document.createElement('a');
                     const url = new URL('sendwash.html', location.href);
