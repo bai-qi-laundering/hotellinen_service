@@ -444,6 +444,25 @@
                 link.textContent = `填寫送洗對點單｜${dept}`;
                 container.append(link);
             });
+            // 分館自己的特處（花季Ａ館｜特處）不能併進母飯店的特處：另開一個入口，寫進分館。
+            // 日航休閒中心的特處上面已有自己的入口。
+            if (currentHotel !== '日航') {
+                const branches = [...new Set(masterTemplate.filter(t => special(t.deptName) &&
+                    FlowerReceipts.statementParent(t.baseName) === currentHotel).map(t => t.baseName))];
+                branches.forEach(base => {
+                    const link = document.createElement('a');
+                    const url = new URL('sendwash.html', location.href);
+                    url.searchParams.set('hotel', base);
+                    url.searchParams.set('department', '特處');
+                    if (currentDate) url.searchParams.set('date', currentDate);
+                    const label = String(base).normalize('NFKC').replace(String(currentHotel).normalize('NFKC'), '').trim() || base;
+                    link.href = url.href;
+                    link.dataset.branchSpecial = base;
+                    link.className = 'block w-full my-3 p-4 bg-white border-2 border-blue-200 text-blue-700 rounded-xl font-bold text-lg text-center';
+                    link.textContent = `填寫送洗對點單｜${label} 特處`;
+                    container.append(link);
+                });
+            }
         }
 
         function extractQty(obj) {
