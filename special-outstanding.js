@@ -15,13 +15,18 @@ const itemKey = item => '特處' + String(item || '').normalize('NFKC').trim().r
 
 export function summarizeOutstanding(docs) {
     const byDate = new Map();
+    // 每天每個品項在特處流程裡的總件數（含已送出），用來和對點單數量比對。
+    const tracked = new Map();
     let total = 0;
     for (const doc of docs || []) {
-        if (!doc || doc.deleted || doc.status === SENT_STATUS) continue;
+        if (!doc || doc.deleted) continue;
         const qty = Number(doc.qty);
         if (!Number.isFinite(qty) || qty <= 0) continue;
         const date = String(doc.receivedDate || '');
         const item = itemKey(doc.item);
+        if (!tracked.has(date)) tracked.set(date, new Map());
+        tracked.get(date).set(item, (tracked.get(date).get(item) || 0) + qty);
+        if (doc.status === SENT_STATUS) continue;
         const stage = STAGE_LABELS[doc.status] || doc.status || '處理中';
         if (!byDate.has(date)) byDate.set(date, new Map());
         const items = byDate.get(date);
@@ -32,7 +37,20 @@ export function summarizeOutstanding(docs) {
         total += qty;
     }
     const items = [...new Set([...byDate.values()].flatMap(map => [...map.keys()]))];
-    return { byDate, items, total };
+    return { byDate, items, total, tracked };
+}
+
+// 對點單上的數量和特處流程裡的件數不一樣的品項。
+export function sheetMismatches(sheetItems, trackedForDay) {
+    const result = [];
+    for (const row of sheetItems || []) {
+        const want = Number(row.quantity ?? row.qty);
+        if (!Number.isFinite(want)) continue;
+        const item = itemKey(row.item);
+        const have = trackedForDay?.get(item) || 0;
+        if (want !== have) result.push({ item, sheet: want, tracked: have });
+    }
+    return result;
 }
 
 export function stageText(stages) {

@@ -23,3 +23,13 @@ test('未回＝還沒由辦公室送出；重工拆出的件數一起算，已�
 test('全部送回時未回是 0', () => {
     assert.equal(summarizeOutstanding([{ receivedDate: '2026-12-14', item: '特處床單', qty: 2, status: '已送出' }]).total, 0);
 });
+
+test('對點單和特處件數不一樣的品項會被列出（已送出的也算在特處件數裡）', async () => {
+    const { sheetMismatches } = await import('./special-outstanding.js');
+    const summary = summarizeOutstanding([
+        { receivedDate: '2026-12-22', item: '特處床單', qty: 1, status: '待撐開' },
+        { receivedDate: '2026-12-22', item: '特處被套', qty: 2, status: '已送出' },
+    ]);
+    const rows = sheetMismatches([{ item: '特處床單', quantity: '3' }, { item: '特處被套', quantity: '2' }], summary.tracked.get('2026-12-22'));
+    assert.deepEqual(rows, [{ item: '特處床單', sheet: 3, tracked: 1 }]);
+});

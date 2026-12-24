@@ -407,13 +407,13 @@ async function loadReconcile(){
   let outstanding=null,outstandingError='';
   if(specialDept(dept)){
    try{
-    const mod=await import('./special-outstanding.js?v=20261216-outstanding');
+    const mod=await import('./special-outstanding.js?v=20261224-mismatch');
     const docs=[];
     for(let i=0;i<dateList.length;i+=30){
      const snap=await getDocs(query(collection(db,'special_items'),where('hotel','==',hotel),where('receivedDate','in',dateList.slice(i,i+30))));
      snap.forEach(row=>docs.push(row.data()));
     }
-    outstanding={...mod.summarizeOutstanding(docs),stageText:mod.stageText};
+    outstanding={...mod.summarizeOutstanding(docs),stageText:mod.stageText,sheetMismatches:mod.sheetMismatches};
    }catch(error){outstandingError='特處未回品項讀取失敗：'+(error.message || error);}
   }
 
@@ -673,6 +673,15 @@ async function loadReconcile(){
     });
    }
    box.append(chips);
+   const mismatches=outstanding && !rec.noSendwash ? outstanding.sheetMismatches(rec.items,outstanding.tracked.get(rec.sourceDate)) : [];
+   if(mismatches.length){
+    const warn=document.createElement('div');
+    warn.className='daily-mismatch';
+    warn.style.cssText='margin-top:8px;font-weight:700;color:#b45309';
+    warn.textContent='⚠️ 對點單和特處件數不一樣：'+mismatches.map(row=>`${row.item} 對點單 ${row.sheet}、特處 ${row.tracked}`).join('；')+
+     (mismatches.some(row=>row.sheet>row.tracked)?'。按「修改該日數量」再送出一次，多的件數會補送到洗滌部。':'。');
+    box.append(warn);
+   }
    const pending=outstanding?.byDate.get(rec.sourceDate);
    if(pending?.size){
     const line=document.createElement('div');
@@ -780,10 +789,14 @@ async function specialDocsFor(dept, sourceDate, submittedItems, submissionKey = 
  const time=new Date().toISOString();
  const lines=mod.specialLinesFromSubmission(dept,submittedItems);
  const docs=mod.buildReceiptSpecialDocs({hotel,receivedDate:sourceDate,lines,time,submissionKey});
- return {mod,docs,time,sourceDate,dept,resend:!!submissionKey};
+ // 這間這天每個特處品項目前在流程裡的件數（含重工拆件、之前補上的件數），用來判斷要不要補件。
+ const tracked=new Map();
+ const snap=await getDocs(query(collection(db,'special_items'),where('hotel','==',hotel),where('receivedDate','==',sourceDate)));
+ snap.forEach(row=>{const data=row.data();if(data.deleted)return;const key=mod.specialLinesFromSubmission(dept,[{item:data.item,qty:1}])[0]?.item;if(key)tracked.set(key,(tracked.get(key) || 0)+Number(data.qty || 0));});
+ return {mod,docs,time,sourceDate,dept,resend:!!submissionKey,tracked};
 }
 async function prepareSpecialWrites(tx, plan, previousItems) {
- if(!plan)return {writes:[],skipped:[]};
+ if(!plan)return {writes:[],skipped:[],added:[]};
  const {mod,docs,time,sourceDate,dept}=plan;
  if(plan.resend){
   const writes=[];
@@ -794,12 +807,12 @@ async function prepareSpecialWrites(tx, plan, previousItems) {
    const {id,...fields}=row;
    writes.push({ref,fields,merge:false});
   }
-  return {writes,skipped:[]};
+  return {writes,skipped:[],added:[]};
  }
  const wanted=new Map(docs.map(row=>[row.item,row]));
  const names=new Set([...wanted.keys(),...settings.filter(row=>row.hotel===hotel&&row.department===dept).map(row=>row.item),
   ...(previousItems || []).map(row=>row.item)].map(item=>mod.specialLinesFromSubmission(dept,[{item,qty:1}])[0]?.item).filter(Boolean));
- const writes=[],skipped=[];
+ const writes=[],skipped=[],added=[];
  for(const item of names){
   const ref=doc(db,'special_items',mod.receiptSpecialId(sourceDate,hotel,item));
   const snap=await tx.get(ref),existing=snap.exists()?snap.data():null;
@@ -810,12 +823,24 @@ async function prepareSpecialWrites(tx, plan, previousItems) {
   } else {
    decision=mod.removedReceiptWrite(existing,{hotel,receivedDate:sourceDate,item,time});
   }
-  if(decision?.action==='skip'){skipped.push(item);continue;}
+  if(decision?.action==='skip'){
+   // 已開始作業的品項：對點單改多了，就把多的件數另外送到洗滌部；改少了不能自動扣，列出來請辦公室處理。
+   const want=wanted.has(item)?Number(wanted.get(item).qty):0,have=plan.tracked?.get(item) || 0;
+   if(wanted.has(item)&&want>have){
+    const [extra]=mod.buildReceiptSpecialDocs({hotel,receivedDate:sourceDate,lines:[{item,qty:want-have}],time,submissionKey:`add-${have}-${want}-${Date.parse(time)}`});
+    const extraRef=doc(db,'special_items',extra.id);
+    if((await tx.get(extraRef)).exists())throw new Error('這次補件已建立，請重新載入確認。');
+    const {id,...fields}=extra;
+    writes.push({ref:extraRef,fields,merge:false});
+    added.push(`${item} ${want-have} 件`);
+   }else if(want!==have)skipped.push(item);
+   continue;
+  }
   if(!decision || decision.action==='same')continue;
   const {id,...fields}=decision.doc;
   writes.push({ref,fields,merge:decision.action==='delete'});
  }
- return {writes,skipped};
+ return {writes,skipped,added};
 }
 function writeSpecialChanges(tx, changes) {
  for(const {ref,fields,merge} of changes.writes)tx.set(ref,fields,{merge});
@@ -840,21 +865,22 @@ $('form').onsubmit=async e=>{
   const expected=current?.revision || 0;
   // 特處一天只能送一張；已送出就是修改同一張，不再另建一批。
   const specialPlan=await specialDocsFor(dept, sourceDate, items);
-  const skipped=[];
+  const skipped=[],added=[];
   await runTransaction(db,async tx=>{
-   skipped.length=0;
+   skipped.length=0;added.length=0;
    const snap=await tx.get(ref),signed=outlet?await tx.get(doc(db,'logistics_records',`${target}_${hotel}_${dept}`)):null;
    const old=snap.exists()?snap.data():{};
    if(!adminMode&&signed?.exists()&&(signed.data().driverSig||signed.data().clientSig))throw new Error('餐廳總單已簽收，不能新增或修改送洗數量');
    if(!adminMode&&!specialPlan?.resend&&(old.acceptedAt || Object.keys(old.receivedItems || {}).length))throw new Error('場內已確認，不能修改');
    if((old.revision || 0)!==expected)throw new Error('其他人已更新本次對點單，請重新載入');
    const changes=await prepareSpecialWrites(tx,specialPlan,old.items);
-   skipped.push(...changes.skipped);
+   skipped.push(...changes.skipped);added.push(...changes.added);
    tx.set(ref,{...old,hotel,department:dept,inventoryHotel:specialDept(dept)?'':rows[0].inventoryHotel,...(outlet?{outlet}:{}),sourceDate,targetDate:target,items,notes:old.notes || {},noSendwash:items.length===0,revision:expected+1,submittedAt:new Date().toISOString()});
    writeSpecialChanges(tx,changes);
   });
   shownBatchId=null;batchDrafts.delete(id);await load();
-  const specialNote=skipped.length ? `以下特處品項已有作業紀錄，未更動：${skipped.join('、')}` : specialPlan && expected ? '特處單已修改，還沒開始洗滌的品項已更新。' : specialPlan ? '特處單已送到洗滌部。' : '';
+  const specialNote=[added.length ? `已開始作業的品項，多的件數另外送到洗滌部：${added.join('、')}` : '',
+   skipped.length ? `以下特處品項已開始作業、數量改少了，沒有自動扣，請找辦公室或老闆後台處理：${skipped.join('、')}` : ''].filter(Boolean).join('\n') || (specialPlan && expected ? '特處單已修改，還沒開始洗滌的品項已更新。' : specialPlan ? '特處單已送到洗滌部。' : '');
   $('message').textContent=(items.length ? '已送出！場內只會確認有填數量的品項。' : '已送出，已登記本次無送洗；之後有送洗可再填寫。')+(specialNote ? '\n'+specialNote : '');
  }catch(e){showError(e);disable(false);rows.forEach((_,i)=>{if($(`qty${i}`))$(`qty${i}`).disabled=locked(current);});}finally{busy=false;}
 };

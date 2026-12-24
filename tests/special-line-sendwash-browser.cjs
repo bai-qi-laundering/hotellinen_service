@@ -46,9 +46,9 @@ const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) proc
     message: document.getElementById('message').textContent }), record.id);
   check(dialogs.length === 0, 'no "send again" confirmation: ' + JSON.stringify(dialogs));
   check(after.rec.revision === 2 && after.rec.inventoryHotel === '' && after.rec.items.find(i => i.item === '特處被套').quantity === '3', 'the same sheet is modified and stays out of inventory: ' + JSON.stringify(after.rec.items));
-  check(after.keys.length === 2, 'no new washing batch is created: ' + JSON.stringify(after.keys));
+  check(after.keys.length === 3 && after.keys.filter(k => k.includes('__resend_add-')).length === 1, 'no new batch; only the extra 床單 for the item already being washed: ' + JSON.stringify(after.keys));
   check(after.sheet.qty === 3, 'the 特處 item not yet washed follows the change');
-  check(after.washed.qty === 1 && after.message.includes('特處床單'), 'an item already being washed is not changed and is listed: ' + after.message);
+  check(after.washed.qty === 1 && after.message.includes('特處床單 4 件'), 'an item already being washed keeps its 1 and the extra 4 go to washing: ' + after.message);
   // 填寫紀錄
   await page.evaluate(() => { document.getElementById('tabReconcile').click(); });
   await page.evaluate(() => { document.getElementById('reconStartDate').value = '2026-12-13'; document.getElementById('reconEndDate').value = '2026-12-13'; document.getElementById('btnRunReconcile').click(); });
@@ -63,9 +63,9 @@ const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) proc
     card: [...document.querySelectorAll('.recon-card')].find(c => c.textContent.includes('特處未回件數'))?.querySelector('.num')?.textContent,
     rows: [...document.querySelectorAll('table[data-outstanding] tbody tr')].map(tr => [...tr.cells].map(td => td.textContent)),
     daily: document.querySelector('.daily-outstanding')?.textContent || '' }));
-  check(out.card === '4', '特處未回件數 card counts items not yet sent back: ' + out.card);
-  check(JSON.stringify(out.rows) === JSON.stringify([['特處床單', '1', '1'], ['特處被套', '3', '3']]), 'outstanding table by item and day: ' + JSON.stringify(out.rows));
-  check(out.daily.includes('特處床單 1（撐開 1）') && out.daily.includes('特處被套 3（洗滌 3）') && !out.daily.includes('足巾'), 'the day card lists where the items are: ' + out.daily);
+  check(out.card === '8', '特處未回件數 card counts items not yet sent back: ' + out.card);
+  check(JSON.stringify(out.rows) === JSON.stringify([['特處床單', '5', '5'], ['特處被套', '3', '3']]), 'outstanding table by item and day: ' + JSON.stringify(out.rows));
+  check(out.daily.includes('特處床單 5（撐開 1、洗滌 4）') && out.daily.includes('特處被套 3（洗滌 3）') && !out.daily.includes('足巾'), 'the day card lists where the items are: ' + out.daily);
   check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 3)));
   await browser.close(); server.close();
 })().catch(e => { console.error(e); process.exit(1); });
