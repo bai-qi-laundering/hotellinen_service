@@ -710,9 +710,14 @@
             if (homeHidden && currentBaseHotel) return;
             // 單據日期已由首頁監聽的開放日期提供，開啟飯店不必再讀雲端。
             const open = openBatchFor(baseName, getDefaultDept(baseName));
+            // 預設部門還沒有開放日期時，若這間有不鎖日期的部門（例如花季制服），先開那個部門，不整間擋住。
+            let freeDept = '';
             if (open) {
                 if (!openDatesReady) return showMessage('正在讀取單據日期，請稍後再開飯店。');
-                if (!open.entry?.openDate) return showMessage('此飯店尚未設定開放單據日期，請老闆在後台設定後再填。');
+                if (!open.entry?.openDate) {
+                    freeDept = (hotelStructure[baseName] || []).find(dept => !openBatchFor(baseName, dept)) || '';
+                    if (!freeDept) return showMessage('此飯店尚未設定開放單據日期，請老闆在後台設定後再填。');
+                }
             }
             openPoliWhenReady = normalizeScheduleName(baseName) === '鉑麗' && !inventoryTemplateReady;
             if (openPoliWhenReady) {
@@ -721,7 +726,7 @@
             }
             currentBaseHotel = baseName;
             
-            currentDept = getDefaultDept(baseName);
+            currentDept = freeDept || getDefaultDept(baseName);
             const baseDateStr = document.getElementById('homeDatePicker').value;
             const targetDateStr = getTargetDateStr(baseName, baseDateStr, currentDept);
             
@@ -731,7 +736,8 @@
             document.getElementById('dateDisplay').innerText = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
 
             let depts = hotelStructure[baseName] || [];
-            currentDept = depts.includes("房務") ? "房務" : (depts[0] || "");
+            currentDept = freeDept || (depts.includes("房務") ? "房務" : (depts[0] || ""));
+            if (freeDept) showToast(`其他部門尚未設定開放日期，先開啟「${freeDept}」（不鎖日期）`);
             
             document.getElementById('homeView').classList.add('hidden');
             document.getElementById('hotelView').classList.remove('hidden');
