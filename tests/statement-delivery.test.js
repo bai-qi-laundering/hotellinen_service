@@ -1,14 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
+import XLSX from 'xlsx';
+import XLSXStyle from 'xlsx-js-style';
 import {
     clientNotifyEmail,
     deliveryChoiceFromClients,
     normalizeDeliveryChoice,
     statementNotifyEmails,
 } from '../firebase-signature/functions/lib/einvoice-amount.js';
-import { resolveSendMethod, statementMailContent } from '../firebase-signature/functions/lib/statement-delivery.js';
+import { STATEMENT_XLSX_MIME, deliverStatementEmail, resolveSendMethod, statementMailContent } from '../firebase-signature/functions/lib/statement-delivery.js';
+import { statementXlsxBuffer } from '../firebase-signature/functions/lib/statement-xlsx.js';
+import { buildStatementWorkbook } from '../statement-case.js';
 
+const StyledXLSX = XLSXStyle?.default || XLSXStyle;
 const header = ['飯店名稱', '請款抬頭名稱', '統一編號', '聯絡人', '聯絡電話', '電子信箱', '付款條件', '付款方式', '出貨地址', '備註', '發票品項', '傳送方式', '對帳單信箱'];
 
 test('傳送方式認 LINE 與 email，空白與認不得分開', () => {
@@ -75,33 +81,104 @@ test('對帳單信箱優先，空白才用電子信箱；發票通知仍只讀�
     ], '承億'), ['a@example.com', 'b@example.com']);
 });
 
-test('信件主旨可讀，附件檔名不含年月兩個字', () => {
+test('信件主旨可讀，附件為 .xlsx 對帳單檔案且檔名不含年月兩個字', () => {
     const mail = statementMailContent({
         customerKey: '承億',
         endDate: '2026-11-25',
         profile: { name: '承億酒店(股)公司' },
     });
-    assert.equal(mail.filename, '承億_11511.pdf');
+    assert.equal(mail.filename, '承億_11511.xlsx');
+    assert.equal(mail.contentType, STATEMENT_XLSX_MIME);
     assert.equal(mail.subject, '百麒國際 承億 115年11月 對帳單');
+    assert.match(mail.text, /對帳單 Excel 檔案（承億_11511\.xlsx）/);
     assert.match(mail.text, /請查收/);
+    assert.doesNotMatch(mail.text, /PDF/i);
     assert.equal(mail.filename.includes('年'), false);
     assert.equal(mail.filename.includes('月'), false);
 });
 
-test('產生對帳單與結帳排程不會寄信', () => {
+test('Email 寄出的 Excel 附件與送件中心下載／傳 LINE 的工作簿完全一致，含框線、中文與數字', async () => {
+    const snapshot = {
+        customerKey: '承億',
+        startDate: '2026-10-26',
+        endDate: '2026-11-25',
+        profile: { name: '承億酒店(股)公司', taxId: '90373873' },
+        departments: [{
+            name: '承億 房務',
+            total: 2000,
+            summary: [
+                { item: '大浴巾', qty: 25, price: 20, amt: 500 },
+                { item: '雙人床單', qty: 30, price: 50, amt: 1500 },
+            ],
+            records: [
+                { date: '2026-11-01', item: '大浴巾', qty: 25, price: 20, amt: 500, docId: 'r1' },
+                { date: '2026-11-02', item: '雙人床單', qty: 30, price: 50, amt: 1500, docId: 'r2' },
+            ],
+        }],
+        totals: {
+            grandTotal: 2000,
+            rounded: 2000,
+            managementFee: { percent: '', amount: 0 },
+            rebate: { percent: '', amount: 0 },
+            afterRebate: 2000,
+            tax: 100,
+        },
+    };
+    const template = [
+        { baseName: '承億', deptName: '房務', hotel: '承億 房務', item: '雙人床單' },
+        { baseName: '承億', deptName: '房務', hotel: '承億 房務', item: '大浴巾' },
+    ];
+    const emailedBytes = statementXlsxBuffer(snapshot, template);
+    const clientWorkbook = buildStatementWorkbook(StyledXLSX, snapshot, template);
+    const clientBytes = Buffer.from(StyledXLSX.write(clientWorkbook, { bookType: 'xlsx', type: 'array' }));
+
+    const parsedEmail = XLSX.read(emailedBytes, { type: 'buffer' });
+    const parsedClient = XLSX.read(clientBytes, { type: 'buffer' });
+    assert.deepEqual(parsedEmail.SheetNames, ['結算總表', '承億 房務']);
+    assert.deepEqual(parsedEmail.SheetNames, parsedClient.SheetNames);
+    for (const sheetName of parsedEmail.SheetNames) {
+        assert.deepEqual(
+            XLSX.utils.sheet_to_json(parsedEmail.Sheets[sheetName], { header: 1 }),
+            XLSX.utils.sheet_to_json(parsedClient.Sheets[sheetName], { header: 1 }),
+        );
+    }
+
+    const stylesXml = unzipEntry(emailedBytes, 'xl/styles.xml');
+    assert.match(stylesXml, /<border><left style="thin">/);
+    assert.match(stylesXml, /Noto Serif TC/);
+    assert.match(stylesXml, /Georgia/);
+
+    const sent = [];
+    await deliverStatementEmail({
+        transport: { sendMail: msg => { sent.push(msg); return Promise.resolve({ messageId: 'ok' }); } },
+        from: 'billing@example.com',
+        snapshot,
+        recipients: ['client@example.com'],
+        xlsxBytes: emailedBytes,
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].attachments[0].filename, '承億_11511.xlsx');
+    assert.equal(sent[0].attachments[0].contentType, STATEMENT_XLSX_MIME);
+});
+
+test('產生對帳單與結帳排程不會寄信，且寄信走 Excel 附件而非 PDF', () => {
     const dispatch = readFileSync(new URL('../statement-dispatch.html', import.meta.url), 'utf8');
     const billing = readFileSync(new URL('../firebase-signature/functions/lib/billing-run.js', import.meta.url), 'utf8');
     const auto = readFileSync(new URL('../firebase-signature/functions/lib/auto-close.js', import.meta.url), 'utf8');
     const index = readFileSync(new URL('../firebase-signature/functions/index.js', import.meta.url), 'utf8');
     const render = dispatch.slice(dispatch.indexOf('function render()'), dispatch.indexOf('function metaRow'));
     const confirm = dispatch.slice(dispatch.indexOf('function showEmailConfirm'), dispatch.indexOf('async function sendStatementByEmail'));
+    const sendEmailFn = dispatch.slice(dispatch.indexOf('async function sendStatementByEmail'), dispatch.indexOf('async function prepareAndContinue'));
     assert.match(dispatch, /傳送 · /);
     assert.match(dispatch, /對帳單信箱/);
     assert.match(dispatch, /傳送方式：Email/);
     assert.match(confirm, /收件信箱/);
+    assert.match(confirm, /Excel 對帳單/);
     assert.doesNotMatch(confirm, /httpsCallable/);
     assert.doesNotMatch(render, /httpsCallable|sendMail/);
     assert.match(dispatch, /sendStatementEmail/);
+    assert.match(sendEmailFn, /repo\.register\(selected\.id,\s*expectedVersion,\s*'xlsx'/);
+    assert.doesNotMatch(sendEmailFn, /'pdf'/);
     assert.doesNotMatch(billing, /sendStatementEmail|nodemailer|statementNotifyEmails/);
     assert.doesNotMatch(auto, /sendStatementEmail|nodemailer|statementNotifyEmails/);
     const schedule = index.slice(index.indexOf('export const autoStatementOnBillingDay'), index.indexOf('function staffEmail'));
@@ -111,5 +188,26 @@ test('產生對帳單與結帳排程不會寄信', () => {
     assert.doesNotMatch(issue, /statementNotifyEmails/);
     const mailer = index.slice(index.indexOf('export const sendStatementEmail'), index.indexOf('export const testEInvoiceConnection'));
     assert.match(mailer, /statementNotifyEmails/);
+    assert.match(mailer, /statementXlsxBuffer/);
+    assert.doesNotMatch(mailer, /statementPdfBuffer/);
     assert.doesNotMatch(mailer, /clientNotifyEmail/);
 });
+
+function unzipEntry(buffer, targetName) {
+    let offset = 0;
+    while (offset + 30 < buffer.length && buffer.readUInt32LE(offset) === 0x04034b50) {
+        const method = buffer.readUInt16LE(offset + 8);
+        const compressed = buffer.readUInt32LE(offset + 18);
+        const nameLength = buffer.readUInt16LE(offset + 26);
+        const extraLength = buffer.readUInt16LE(offset + 28);
+        const nameStart = offset + 30;
+        const name = buffer.slice(nameStart, nameStart + nameLength).toString('utf8');
+        const dataStart = nameStart + nameLength + extraLength;
+        const raw = buffer.slice(dataStart, dataStart + compressed);
+        if (name === targetName) {
+            return (method === 0 ? raw : inflateRawSync(raw)).toString('utf8');
+        }
+        offset = dataStart + compressed;
+    }
+    throw new Error(`找不到壓縮項目 ${targetName}`);
+}
