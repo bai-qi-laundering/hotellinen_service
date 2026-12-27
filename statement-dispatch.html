@@ -381,7 +381,7 @@ function render() {
             metaRow('傳送方式', methodText),
             metaRow('LINE 收件名稱', item.lineRecipient || '尚未填寫'),
             metaRow('帳單版本', version ? `V${version.version}` : ''),
-            metaRow('寄送格式', version?.sentFormat === 'pdf' ? 'PDF' : version?.sentFormat === 'xlsx' ? 'Excel' : '送出時選擇'),
+            metaRow('寄送格式', version?.sentFormat === 'pdf' ? 'PDF' : (version?.sentFormat === 'xlsx' || method === 'email') ? 'Excel' : '送出時選擇'),
         );
         const stored = storedInvoice(item);
         const activeInvoice = item.invoiceStatus === 'invoiced' && stored.number;
@@ -425,7 +425,7 @@ function render() {
         if (older.length) notes.push(`上一版 V${older[older.length - 1].version} 已於 ${taipeiStamp(older[older.length - 1].sentAt)} 登記寄出。`);
         if (invoiceReviewPending(item)) notes.push('原發票為舊版，仍待處理；新版帳單可取得檔案並登記寄出，寄送紀錄不會解除發票提醒。');
         if (item.state === 'sent') notes.push(`已於 ${taipeiStamp(version?.sentAt)} 登記寄出。`);
-        else if (method === 'email') notes.push('核對的是這一份帳單。按傳送後會先列出信箱，確認才寄出。系統不會自動寄信。');
+        else if (method === 'email') notes.push('核對的是這一份帳單。按傳送後會先列出信箱與 Excel 對帳單附件，確認才寄出。系統不會自動寄信。');
         else if (method === 'invalid') notes.push('客戶資料表的傳送方式無法辨識，請改成 LINE 或 email。');
         else notes.push('核對的是這一份帳單。Excel 或 PDF 在送出時選擇，傳完 LINE 再登記。');
         note.textContent = notes.join('');
@@ -515,7 +515,7 @@ function showEmailConfirm(item, version) {
     $('dialogBody').replaceChildren();
     const intro = document.createElement('p');
     intro.className = 'subtle';
-    intro.textContent = '傳送方式：Email。下面的信箱確認後才寄出，不會自動寄。';
+    intro.textContent = '傳送方式：Email。附上完整 Excel 對帳單檔案（.xlsx），下面的信箱確認後才寄出，不會自動寄。';
     const list = document.createElement('p');
     list.dataset.testid = 'email-recipients';
     list.textContent = recipients.length
@@ -524,7 +524,8 @@ function showEmailConfirm(item, version) {
     const subject = document.createElement('p');
     subject.textContent = mail ? `主旨：${mail.subject}` : '';
     const file = document.createElement('p');
-    file.textContent = mail ? `附件：${mail.filename}` : '';
+    file.dataset.testid = 'email-attachment';
+    file.textContent = mail ? `附件：${mail.filename}（Excel 對帳單）` : '';
     $('dialogBody').append(intro, list, subject, file);
     $('next').hidden = !recipients.length || !version;
     $('next').textContent = item.state === 'sent' ? '再次寄出' : '寄出';
@@ -555,7 +556,7 @@ async function sendStatementByEmail(expectedVersion) {
         }
         const call = fnMod.httpsCallable(fnMod.getFunctions(firebaseApp, 'asia-east1'), 'sendStatementEmail');
         await call({ caseId: selected.id, version: expectedVersion });
-        await repo.register(selected.id, expectedVersion, 'pdf', new Date().toISOString());
+        await repo.register(selected.id, expectedVersion, 'xlsx', new Date().toISOString());
         window.dispatchEvent(new Event('baiqi-sent-registered'));
         window.parent.postMessage({ type: 'baiqi-ledger-updated' }, location.origin);
         $('overlay').classList.remove('show');

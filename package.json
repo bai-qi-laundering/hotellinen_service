@@ -6,6 +6,7 @@
     "test:signature-statements": "node --test tests/signature-statement-client.test.js firebase-signature/functions/test/auto-close.test.js firebase-signature/functions/test/billing-schedule.test.js firebase-signature/functions/test/flower-branch.test.js"
   },
   "devDependencies": {
-    "xlsx": "0.18.5"
+    "xlsx": "0.18.5",
+    "xlsx-js-style": "^1.2.0"
   }
 }

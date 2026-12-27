@@ -12,7 +12,7 @@ import { PROD_HOST } from './lib/einvoice-client.js';
 import { clientNotifyEmail, deliveryChoiceFromClients, statementNotifyEmails } from './lib/einvoice-amount.js';
 import { issueStatement, testConnection, voidStatement } from './lib/einvoice-issue.js';
 import { deliverStatementEmail, resolveSendMethod } from './lib/statement-delivery.js';
-import { statementPdfBuffer } from './lib/statement-pdf.js';
+import { statementXlsxBuffer } from './lib/statement-xlsx.js';
 import nodemailer from 'nodemailer';
 import { catchUpExpiredOpenDate, handleReceiptWrite, markNoPickup, runAutoClose } from './lib/inventory-open-date-service.js';
 
@@ -323,7 +323,7 @@ export const sendStatementEmail = onCall({
         const data = snap.data() || {};
         if (Number(data.latestVersion) !== version) throw new HttpsError('failed-precondition', '這不是最新版，請重新整理後再寄。');
         const versionRow = (Array.isArray(data.versions) ? data.versions : []).find(row => Number(row?.version) === version);
-        if (!versionRow?.snapshot) throw new HttpsError('not-found', '找不到這一版帳單。');
+        if (!versionRow?.snapshot) throw new HttpsError('not-found', '找不到這一版帳單的明細，無法產生 Excel 對帳單檔案。');
         const customerKey = data.customerKey || versionRow.snapshot.customerKey || '';
         const clients = await financeClientRows();
         const choice = deliveryChoiceFromClients(clients, customerKey);
@@ -335,6 +335,14 @@ export const sendStatementEmail = onCall({
         const user = String(smtpUser.value() || '').trim();
         const pass = String(smtpPass.value() || '').trim();
         if (!user || !pass) throw new HttpsError('failed-precondition', '尚未設定寄信帳號。請設定 STATEMENT_SMTP_USER 與 STATEMENT_SMTP_PASS。');
+        let itemTemplate = [];
+        try {
+            const templateSnap = await db.collection('inventory_config').doc('master_template').get();
+            itemTemplate = templateSnap.exists ? (templateSnap.data()?.items || []) : [];
+        } catch (error) {
+            logger.warn('statement_email_template_fallback', { caseId, error: error?.message || String(error) });
+        }
+        const xlsxBytes = statementXlsxBuffer(versionRow.snapshot, itemTemplate);
         const port = Number(smtpPort.value() || 465);
         const transport = nodemailer.createTransport({
             host: String(smtpHost.value() || 'smtp.gmail.com').trim(),
@@ -342,13 +350,12 @@ export const sendStatementEmail = onCall({
             secure: port === 465,
             auth: { user, pass },
         });
-        const pdfBytes = await statementPdfBuffer(versionRow.snapshot);
         const sent = await deliverStatementEmail({
             transport,
             from: user,
             snapshot: versionRow.snapshot,
             recipients,
-            pdfBytes,
+            xlsxBytes,
         });
         logger.info('statement_email_sent', { caseId, version, count: sent.recipients.length, actor });
         return { ok: true, filename: sent.filename, subject: sent.subject, recipients: sent.recipients };
