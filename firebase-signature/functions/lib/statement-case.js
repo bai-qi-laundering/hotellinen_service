@@ -65,6 +65,12 @@ export function statementFileLabel(snapshot) {
 }
 
 // 結帳區間的結束月份。民國年不加「年」，月份兩位不加「月」：2026-11 → 11511，2027-03 → 11603。
+export function statementMonthKey(endDate) {
+    const match = String(endDate ?? '').trim().replace(/\//g, '-').match(/^(\d{4})-(\d{1,2})/);
+    if (!match) return '';
+    return `${match[1]}-${match[2].padStart(2, '0')}`;
+}
+
 export function statementPeriodParts(endDate) {
     const match = String(endDate ?? '').trim().replace(/\//g, '-').match(/^(\d{4})-(\d{1,2})/);
     if (!match) return null;

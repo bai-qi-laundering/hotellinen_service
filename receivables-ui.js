@@ -1,9 +1,10 @@
 import {manualReferenceHtml} from './manual-invoice-reference.js?v=20261128-manual-invoice';
 import {resolveInvoiceIssuer} from './firebase-signature/functions/lib/invoice-issuer.js?v=20261129-issuer-sheet';
 import {ledger,applyLedger,invoiceState,matchesLedgerFilter,paymentRegistered} from './receivables-core.js?v=20261215-ledger';
+import {collapseCasesByBillingMonth} from './statement-case.js?v=20261230-month-dedupe';
 import {buildLedgerWorkbook} from './receivables-export.js?v=20261215-ledger';
-import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
-import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
+import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261230-month-dedupe';
+import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261230-month-dedupe';
 import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
 import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
 import {ledgerInvoiceLines} from './firebase-signature/functions/lib/einvoice-failure.js?v=20261128-invoice-date';
@@ -65,7 +66,7 @@ function settlementLabel(c){
  return day===last?'月底':day+'號';
 }
 function renderSummary(){
- const month=$('month').value,entries=cases.filter(c=>c.endDate?.startsWith(month)&&ledger(c));
+ const month=$('month').value,entries=collapseCasesByBillingMonth(cases).cases.filter(c=>!c.supersededBy&&c.endDate?.startsWith(month)&&ledger(c));
  const uninvoiced=new Set(),unpaid=new Set();
  for(const c of entries){
   const l=ledger(c),key=normalizeName(c.customerKey||c.customerName||c.id);
@@ -92,7 +93,8 @@ function invoiceCellHtml(r,l,history,issueTitle){
 }
 function listedRows(){
  const month=$('month').value,q=$('search').value.trim().toLowerCase(),filter=$('filter').value;
- const rows=cases.filter(c=>c.endDate?.startsWith(month)&&ledger(c)).map(c=>({name:c.customerKey||c.customerName,c,invoice:invoiceState(c)})).filter(r=>[r.name,r.c?.customerKey,r.c?.customerName].some(n=>ScopedReads.norm(n).includes(ScopedReads.norm(q)))&&matchesLedgerFilter(r.c,filter));
+ const monthCases=collapseCasesByBillingMonth(cases).cases.filter(c=>!c.supersededBy);
+ const rows=monthCases.filter(c=>c.endDate?.startsWith(month)&&ledger(c)).map(c=>({name:c.customerKey||c.customerName,c,invoice:invoiceState(c)})).filter(r=>[r.name,r.c?.customerKey,r.c?.customerName].some(n=>ScopedReads.norm(n).includes(ScopedReads.norm(q)))&&matchesLedgerFilter(r.c,filter));
  rows.forEach(r=>{r.config=customerConfig(r.c);});
  rows.sort((a,b)=>{
   const companyRank=r=>{const index=ISSUER_ORDER.indexOf(r.config.issuer);return index<0?ISSUER_ORDER.length:index;};

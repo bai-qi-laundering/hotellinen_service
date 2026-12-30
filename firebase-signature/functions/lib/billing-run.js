@@ -18,6 +18,7 @@ import {
     recordDate,
     rowsForPeriod,
 } from './auto-close.js';
+import { statementMonthKey } from './statement-case.js';
 import { regroupBillingJobs } from './statement-groups.js';
 import './flower-branch.js';
 
@@ -94,6 +95,21 @@ async function readHotelPeriod(db, hotelKeyword, start, end) {
     return flowerKeywords ? globalThis.FlowerBranch.foldForBilling(list) : list;
 }
 
+async function findMonthCase(db, customer, endDate) {
+    const month = statementMonthKey(endDate);
+    if (!month) return null;
+    const snap = await db.collection('statement_cases').where('customerKey', '==', customer).get();
+    const matches = [];
+    snap.forEach(doc => {
+        const data = doc.data() || {};
+        if (data.supersededBy) return;
+        if (statementMonthKey(data.endDate) !== month) return;
+        matches.push({ id: doc.id, ...data });
+    });
+    matches.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return matches[0] || null;
+}
+
 async function outcome(db, customer, period) {
     const id = await caseDocumentId(customer, period.startDate, period.endDate);
     const [marker, existing] = await Promise.all([
@@ -102,6 +118,8 @@ async function outcome(db, customer, period) {
     ]);
     if (marker.exists) return { id, action: 'done', status: marker.data()?.status || 'already_completed' };
     if (existing.exists) return { id, action: 'manual' };
+    const monthCase = await findMonthCase(db, customer, period.endDate);
+    if (monthCase) return { id: monthCase.id, action: 'manual' };
     return { id, action: 'create' };
 }
 

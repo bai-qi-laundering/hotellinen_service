@@ -1,7 +1,7 @@
 import { billingReceiptItems, statementCustomerKey } from './logistics-items.js';
 import './flower-branch.js';
 import { createInvoiceEngine } from './invoice-engine.js';
-import { caseDocumentId, publishSnapshot } from './statement-case.js';
+import { caseDocumentId, publishSnapshot, statementMonthKey } from './statement-case.js';
 const group25th = ["良一", "良西", "良站前", "英迪格", "富野", "富汽", "富野制服", "然一", "H2O", "花季", "天子閣", "驛館", "洲際", "承億", "萊特薇庭", "帕鉑", "候工所"];
 const group1st = ["歐遊", "捷中正"];
 const groupEndOfMonth = ["捷站前", "鈞怡", "宮賞", "家和", "秝二", "秝芯", "比歐", "駱駝", "喜達絲", "好六" , "媚力泊" , "巨蛋" , "老新" , "永心" , "福客來", "林森", "福客來", "建工", "鴨點棧明誠", "高廬", "頭等艙", "河畔", "好地方", "文旅", "文七", "文一", "禾鮨", "禾寓", "日航", "鼎王", "鴨點棧華夏", "鉑麗"];
@@ -143,15 +143,34 @@ export function rowsForPeriod(documents,customer,start,end) {
  }
  return rows;
 }
+async function existingMonthCaseId(db, snapshot) {
+ if(!snapshot?.customerKey || !snapshot?.endDate) return '';
+ const collection=db.collection('statement_cases');
+ if(typeof collection.where!=='function') return '';
+ const month=statementMonthKey(snapshot.endDate);
+ if(!month) return '';
+ const snap=await collection.where('customerKey','==',snapshot.customerKey).get();
+ let found='';
+ snap.forEach(doc=>{
+  const data=doc.data()||{};
+  if(!found && !data.supersededBy && statementMonthKey(data.endDate)===month) found=doc.id;
+ });
+ return found;
+}
 export async function commitOnce({db,id,snapshot,eventId,receiptId,eventTime,meta}) {
  const marker=db.collection('statement_auto_runs').doc(id);
  const ref=db.collection('statement_cases').doc(id);
  const completedAt=new Date().toISOString();
+ const monthCaseId=await existingMonthCaseId(db, snapshot);
  return db.runTransaction(async tx=>{
   const [done,existing]=await Promise.all([tx.get(marker),tx.get(ref)]);
   if(done.exists) return 'already_completed';
   if(existing.exists) {
    tx.create(marker,{status:'skipped_existing',eventId,receiptId,eventTime,completedAt,caseId:id});
+   return 'skipped_existing';
+  }
+  if(monthCaseId) {
+   tx.create(marker,{status:'skipped_existing',eventId,receiptId,eventTime,completedAt,caseId:monthCaseId,customerKey:snapshot?.customerKey||'',startDate:snapshot?.startDate||'',endDate:snapshot?.endDate||''});
    return 'skipped_existing';
   }
   if(!snapshot) throw new Error('缺少對帳單內容');

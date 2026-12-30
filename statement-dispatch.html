@@ -166,7 +166,7 @@ p{line-height:1.6}
   <button class="filter" data-filter="needs_review" type="button">開票後有變</button>
  </div>
  <div class="grid" id="cards" data-testid="dispatch-cards"></div>
- <p class="foot">同一家飯店、同一個結帳區間只留一份案件。內容沒變就不會重複新增；內容有變會變成新版本。已寄出的舊版紀錄會保留。</p>
+ <p class="foot">同一家飯店、同一個帳款月份只留一份案件。更改結帳區間再產生會覆蓋同一月份的案件；內容沒變就不會重複新增。已寄出的舊版與發票紀錄會保留。</p>
 </main>
 <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
  <div class="dialog">
@@ -204,13 +204,13 @@ import {
     statementDeleteBlockReason,
     statementDeleteConfirmText,
     statementInvoiceReviewPending,
-} from './statement-case.js?v=20261129-bos22';
+} from './statement-case.js?v=20261230-month-dedupe';
 import { deliveryChoiceFromClients, statementNotifyEmails } from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
 import { resolveSendMethod, statementMailContent } from './firebase-signature/functions/lib/statement-delivery.js?v=20261129-bos22';
-import { createFirestoreRepository, createLocalRepository } from './statement-store.js?v=20261129-funo-kisen';
+import { createFirestoreRepository, createLocalRepository } from './statement-store.js?v=20261230-month-dedupe';
 import { handoffStatementFile, isPhoneShareDevice } from './statement-file-delivery.js?v=20261031-share-fix';
 import { storedInvoice } from './firebase-signature/functions/lib/einvoice-failure.js?v=20261126-invoice-date';
-import { mountUnsentDashboard } from './unsent-dashboard.js?v=20261212-editable';
+import { mountUnsentDashboard } from './unsent-dashboard.js?v=20261230-month-dedupe';
 
 const params = new URLSearchParams(location.search);
 const localOnly = params.get('store') === 'local';

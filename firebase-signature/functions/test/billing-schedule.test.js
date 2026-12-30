@@ -110,11 +110,21 @@ function fakeDb({ docs = [], receipts = [] } = {}) {
                             return chain;
                         },
                         async get() {
-                            queries.push(filters.map(filter => ({
-                                field: filter.field,
-                                op: filter.op,
-                                value: filter.value instanceof Date ? 'date' : filter.value,
-                            })));
+                            if (name !== 'statement_cases') {
+                                queries.push(filters.map(filter => ({
+                                    field: filter.field,
+                                    op: filter.op,
+                                    value: filter.value instanceof Date ? 'date' : filter.value,
+                                })));
+                            }
+                            if (name === 'statement_cases') {
+                                const matched = [...stored.entries()]
+                                    .filter(([path]) => path.startsWith('statement_cases/'))
+                                    .map(([path, data]) => ({ id: path.slice('statement_cases/'.length), data }))
+                                    .filter(row => filters.every(filter => compare(row.data[filter.field], filter)));
+                                gets += Math.max(1, matched.length);
+                                return { forEach(cb) { matched.forEach(row => cb({ id: row.id, data: () => row.data })); } };
+                            }
                             const matched = receipts.filter(row => filters.every(filter => compare(row.data[filter.field], filter)));
                             gets += Math.max(1, matched.length);
                             return { forEach(cb) { matched.forEach(row => cb({ id: row.id, data: () => row.data })); } };
@@ -242,6 +252,25 @@ test('25th run bills only that group, keeps unsigned deliveries, drops 回洗, a
     assert.equal(http.calls(), fetchesAfterFirst);
     assert.equal(casesOf(db)[0].versions[0].snapshot.totals.grandTotal, 1);
     assert.equal(casesOf(db).length, 1);
+});
+
+test('an existing statement for the same billing month is left in place even if the start date differs', async () => {
+    const officialId = await caseDocumentId('鉑麗', '2026-12-01', '2026-12-31');
+    const manualId = await caseDocumentId('鉑麗', '2026-11-26', '2026-12-25');
+    const db = fakeDb({
+        docs: [
+            ...baseDocs({ 鉑麗: 'month' }, [{ baseName: '鉑麗', hotel: '鉑麗 房務', item: '床單' }]),
+            [`statement_cases/${manualId}`, { latestVersion: 1, customerKey: '鉑麗', startDate: '2026-11-26', endDate: '2026-12-25', versions: [{ version: 1 }] }],
+        ],
+        receipts: [{ id: 'x', data: { date: '2026-12-10', hotelKeyword: '鉑麗', deptName: '房務', items: [{ itemName: '床單', actualQty: 2, price: 10 }] } }],
+    });
+    const http = masterFetch([['鉑麗', '元盛葡萄貴興股份有限公司', '12345678', '聯絡人']]);
+    const result = await runBillingDay({ db, date: '2026-12-31', masterUrl: MASTER, fetchFn: http.fetchFn, logger: { warn() {}, info() {} }, backoffMs: 0 });
+    assert.equal(result.results[0].status, 'skipped_existing');
+    assert.equal(db.queries.some(filters => filters.some(filter => filter.field === 'hotelKeyword' || filter.field === 'date')), false);
+    assert.equal(http.calls(), 0);
+    assert.equal(db.stored.has(`statement_cases/${officialId}`), false);
+    assert.equal(db.stored.get(`statement_cases/${manualId}`).latestVersion, 1);
 });
 
 test('an existing manual statement is left in place and receipts are not read again', async () => {

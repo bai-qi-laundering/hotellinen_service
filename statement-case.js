@@ -71,6 +71,24 @@ export function statementMonthKey(endDate) {
     return `${match[1]}-${match[2].padStart(2, '0')}`;
 }
 
+// 帳款月份看結帳區間的結束月。25 號結、月底結、1 號結都用結束日所在的月份，
+// 所以 11/26–12/25 與 12/01–12/25 都算 2026-12；11 月與 12 月仍是兩筆。
+export function statementBillingMonth(itemOrEndDate) {
+    if (itemOrEndDate && typeof itemOrEndDate === 'object') return statementMonthKey(itemOrEndDate.endDate);
+    return statementMonthKey(itemOrEndDate);
+}
+
+export function statementBillingIdentity(item) {
+    const customerKey = text(item?.customerKey);
+    const month = statementBillingMonth(item);
+    if (!customerKey || !month) return '';
+    return `${customerKey}\n${month}`;
+}
+
+export function isActiveStatementCase(item) {
+    return !!(item && item.customerKey && Array.isArray(item.versions) && !item.supersededBy);
+}
+
 export function statementGeneratedAt(item) {
     const versions = Array.isArray(item?.versions) ? item.versions : [];
     const latest = versions.find(version => Number(version?.version) === Number(item?.latestVersion));
@@ -98,7 +116,7 @@ export function filterDispatchCases(cases, { month = '', hotel = '', status = 'a
     return (Array.isArray(cases) ? cases : []).filter(item => {
         const stateMatches = status === 'all' || (status === 'needs_review' ? statementInvoiceReviewPending(item) : item?.state === status);
         const monthMatches = !monthKey || statementMonthKey(item?.endDate) === monthKey;
-        return stateMatches && monthMatches && statementMatchesHotel(item, hotel);
+        return stateMatches && monthMatches && statementMatchesHotel(item, hotel) && !item?.supersededBy;
     });
 }
 
@@ -246,6 +264,9 @@ export async function publishSnapshot(existing, snapshot, now = new Date().toISO
     }
     const current = clone(existing);
     current.versions = (current.versions || []).map(version => clone(version));
+    current.startDate = content.startDate;
+    current.endDate = content.endDate;
+    current.customerKey = content.customerKey || current.customerKey;
     const latest = latestVersion(current);
     const sent = latestSentVersion(current);
     const invoiceLocked = statementHasInvoice(current);
@@ -381,6 +402,8 @@ function replaceSentSnapshot(current, content, fingerprint, now) {
         ...current,
         customerName: content.profile.name || current.customerName,
         lineRecipient: content.lineRecipient || current.lineRecipient || '',
+        startDate: content.startDate,
+        endDate: content.endDate,
         latestVersion: sent.version,
         state: 'sent',
         invoiceStatus: current.invoiceStatus === 'invoiced' ? 'invoiced' : 'ready',
@@ -452,6 +475,203 @@ export function mergeCaseDocs(left, right) {
     const top = latestVersion(merged);
     merged.cloudPending = !(top && remoteVersions.has(`${top.version}:${top.fingerprint}`));
     return merged;
+}
+
+function invoiceNumberOf(doc) {
+    return recordedText(doc?.invoiceNumber || doc?.invoiceRecord?.number);
+}
+
+function caseInvoiceScore(doc) {
+    if (invoiceNumberOf(doc) || doc?.invoiceStatus === 'invoiced') return 2;
+    if (statementHasInvoice(doc)) return 1;
+    return 0;
+}
+
+function casePaymentScore(doc) {
+    if (statementHasPayment(doc)) return 2;
+    if (doc?.collectionRecord) return 1;
+    return 0;
+}
+
+function caseRank(item) {
+    return `${statementGeneratedAt(item)}\n${item?.updatedAt || ''}\n${item?.id || ''}`;
+}
+
+function versionMapKey(caseId, version) {
+    return `${caseId || ''}:${Number(version) || 0}`;
+}
+
+function remapVersion(map, caseId, version) {
+    if (version == null || version === '') return null;
+    return map.get(versionMapKey(caseId, version)) || null;
+}
+
+function mergeInvoiceHistory(left, right) {
+    const rows = [...(Array.isArray(left) ? left : []), ...(Array.isArray(right) ? right : [])];
+    const seen = new Set();
+    const merged = [];
+    for (const entry of rows) {
+        if (!entry) continue;
+        const key = `${recordedText(entry.number)}\n${recordedText(entry.voidDate || entry.at)}\n${recordedText(entry.reason)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(clone(entry));
+    }
+    return merged;
+}
+
+function preservedInvoiceRecord(doc, mappedVersion) {
+    const number = invoiceNumberOf(doc);
+    if (!number) return null;
+    const record = doc.invoiceRecord ? clone(doc.invoiceRecord) : {
+        number,
+        date: recordedText(doc.invoiceDate),
+        amount: null,
+        version: mappedVersion,
+    };
+    if (mappedVersion) record.version = mappedVersion;
+    return record;
+}
+
+// 同一客戶、同一帳款月份的多筆案件收成一筆。留下最新產生的內容，
+// 發票與入帳從有紀錄的那一筆帶過來，不會開立、作廢或重寄。
+export function mergeBillingMonthDuplicates(cases, now = new Date().toISOString()) {
+    const active = (Array.isArray(cases) ? cases : []).filter(isActiveStatementCase);
+    if (!active.length) return { survivor: null, superseded: [], changed: false };
+    if (active.length === 1) return { survivor: clone(active[0]), superseded: [], changed: false };
+
+    const newestFirst = [...active].sort((a, b) => caseRank(b).localeCompare(caseRank(a)));
+    const survivorSource = newestFirst[0];
+    const olderFirst = [...newestFirst.slice(1)].sort((a, b) => caseRank(a).localeCompare(caseRank(b)));
+    const chain = [...olderFirst, survivorSource];
+
+    const versions = [];
+    const versionMap = new Map();
+    let nextVersion = 1;
+    for (const item of chain) {
+        const ordered = [...(item.versions || [])].sort((a, b) => Number(a.version) - Number(b.version));
+        for (const version of ordered) {
+            const mapped = {
+                ...clone(version),
+                version: nextVersion,
+                sourceCaseId: item.id || '',
+                sourceVersion: Number(version.version) || nextVersion,
+            };
+            versions.push(mapped);
+            versionMap.set(versionMapKey(item.id, version.version), nextVersion);
+            nextVersion += 1;
+        }
+    }
+
+    const invoiceSource = [...chain].sort((a, b) => caseInvoiceScore(b) - caseInvoiceScore(a) || caseRank(b).localeCompare(caseRank(a)))[0];
+    const paymentSource = [...chain].sort((a, b) => casePaymentScore(b) - casePaymentScore(a) || caseRank(b).localeCompare(caseRank(a)))[0];
+    const survivorInvoice = invoiceNumberOf(survivorSource);
+    const extraInvoices = chain.filter(item => {
+        const number = invoiceNumberOf(item);
+        return number && number !== invoiceNumberOf(invoiceSource);
+    });
+
+    const mappedInvoiceVersion = remapVersion(versionMap, invoiceSource.id, invoiceSource.invoicedVersion || invoiceSource.invoiceRecord?.version || invoiceSource.latestVersion);
+    const survivor = {
+        ...clone(survivorSource),
+        versions,
+        latestVersion: versions.length ? versions[versions.length - 1].version : 0,
+        lineRecipient: survivorSource.lineRecipient || olderFirst.map(item => item.lineRecipient).find(Boolean) || '',
+        customerName: survivorSource.customerName || olderFirst.map(item => item.customerName).find(Boolean) || '',
+        mergedFromCaseIds: [...new Set([...(survivorSource.mergedFromCaseIds || []), ...olderFirst.map(item => item.id).filter(Boolean)])],
+        updatedAt: now,
+    };
+
+    const history = mergeInvoiceHistory(survivorSource.invoiceHistory, olderFirst.flatMap(item => item.invoiceHistory || []));
+    for (const extra of extraInvoices) {
+        const mapped = remapVersion(versionMap, extra.id, extra.invoicedVersion || extra.invoiceRecord?.version || extra.latestVersion);
+        history.push({
+            ...(extra.invoiceRecord ? clone(extra.invoiceRecord) : {}),
+            number: invoiceNumberOf(extra),
+            date: recordedText(extra.invoiceDate || extra.invoiceRecord?.date),
+            version: mapped,
+            amount: extra.invoiceRecord?.amount ?? null,
+            reason: '合併同月重複對帳單時保留原發票紀錄，沒有作廢也沒有重開。',
+            at: now,
+            source: 'billing-month-merge',
+            sourceCaseId: extra.id || '',
+        });
+    }
+    if (history.length) survivor.invoiceHistory = history;
+
+    if (caseInvoiceScore(invoiceSource)) {
+        survivor.invoiceStatus = invoiceSource.invoiceStatus === 'invoiced' || invoiceNumberOf(invoiceSource) ? 'invoiced' : (invoiceSource.invoiceStatus || survivor.invoiceStatus);
+        survivor.invoicedVersion = mappedInvoiceVersion;
+        survivor.invoiceRecord = preservedInvoiceRecord(invoiceSource, mappedInvoiceVersion) || survivor.invoiceRecord || null;
+        survivor.invoiceNumber = invoiceNumberOf(invoiceSource) || survivor.invoiceNumber || null;
+        survivor.invoiceDate = recordedText(invoiceSource.invoiceDate || invoiceSource.invoiceRecord?.date) || survivor.invoiceDate || null;
+        for (const key of ['provider', 'invoiceKind', 'invoiceBuyerId', 'invoiceBuyerName', 'invoiceRaw', 'invoiceOrderId', 'invoiceDescription', 'invoiceDraft', 'invoiceLock', 'invoiceFailure']) {
+            if (invoiceSource[key] != null && survivor[key] == null) survivor[key] = clone(invoiceSource[key]);
+        }
+        const invoiced = versions.find(version => Number(version.version) === Number(mappedInvoiceVersion));
+        if (invoiced && invoiceNumberOf(invoiceSource)) {
+            invoiced.invoiceNumber = invoiceNumberOf(invoiceSource);
+            invoiced.invoiceDate = recordedText(invoiceSource.invoiceDate || invoiceSource.invoiceRecord?.date) || invoiced.invoiceDate || null;
+        }
+    }
+
+    if (casePaymentScore(paymentSource) && (!statementHasPayment(survivorSource) || paymentSource.id === survivorSource.id || casePaymentScore(paymentSource) > casePaymentScore(survivorSource))) {
+        if (paymentSource.collectionRecord) survivor.collectionRecord = clone(paymentSource.collectionRecord);
+        if (paymentSource.paymentConfirmation) {
+            const mappedPaymentVersion = remapVersion(versionMap, paymentSource.id, paymentSource.paymentConfirmation.version);
+            survivor.paymentConfirmation = {
+                ...clone(paymentSource.paymentConfirmation),
+                version: mappedPaymentVersion || paymentSource.paymentConfirmation.version,
+            };
+        }
+    }
+
+    survivor.state = deriveState(survivor);
+    if (survivor.invoiceStatus === 'invoiced' && survivor.invoicedVersion && Number(survivor.latestVersion) > Number(survivor.invoicedVersion)) {
+        survivor.state = latestVersion(survivor)?.sentAt ? 'sent' : 'needs_review';
+        const latest = versions.find(version => Number(version.version) === Number(survivor.latestVersion));
+        if (latest && !latest.sentAt) latest.review = latest.review || 'invoiced_diff';
+    } else if (survivor.invoiceStatus !== 'invoiced') {
+        survivor.invoiceStatus = survivor.state === 'sent' ? 'ready' : (survivor.invoiceStatus || 'none');
+    }
+
+    const superseded = olderFirst.map(item => ({
+        ...clone(item),
+        supersededBy: survivor.id,
+        supersededAt: now,
+        updatedAt: now,
+    }));
+    return { survivor, superseded, changed: true, keptInvoiceFrom: invoiceSource.id !== survivorSource.id ? invoiceSource.id : '', keptPaymentFrom: paymentSource.id !== survivorSource.id ? paymentSource.id : '', extraInvoiceNumbers: extraInvoices.map(invoiceNumberOf), survivorInvoice };
+}
+
+export function collapseCasesByBillingMonth(cases, now = new Date().toISOString()) {
+    const inactive = (Array.isArray(cases) ? cases : []).filter(item => item && !isActiveStatementCase(item));
+    const groups = new Map();
+    for (const item of (Array.isArray(cases) ? cases : []).filter(isActiveStatementCase)) {
+        const key = statementBillingIdentity(item) || item.id;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(item);
+    }
+    const collapsed = [];
+    const merges = [];
+    for (const group of groups.values()) {
+        if (group.length === 1) {
+            collapsed.push(group[0]);
+            continue;
+        }
+        const merged = mergeBillingMonthDuplicates(group, now);
+        collapsed.push(merged.survivor);
+        merges.push(merged);
+    }
+    return { cases: [...collapsed, ...inactive.filter(item => item.supersededBy)], merges };
+}
+
+export function pickMonthCase(cases, customerKey, endDate) {
+    const month = statementBillingMonth(endDate);
+    const key = text(customerKey);
+    const matches = (Array.isArray(cases) ? cases : []).filter(item => isActiveStatementCase(item) && text(item.customerKey) === key && statementBillingMonth(item) === month);
+    if (!matches.length) return null;
+    return [...matches].sort((a, b) => caseRank(b).localeCompare(caseRank(a)))[0];
 }
 
 export function sortCases(cases) {
