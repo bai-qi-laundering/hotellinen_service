@@ -31,7 +31,7 @@ const november = [
     bill({ id: 'sent-new', customerKey: '驛館', state: 'sent', updatedAt: '2026-11-01T00:00:00.000Z', versions: [{ version: 4, createdAt: '2026-11-28T03:39:50.202Z' }] }),
     bill({ id: 'restaurant', customerKey: '驛館-餐廳', customerName: '驛館餐廳', state: 'pending', endDate: '2026/11/30', versions: [{ version: 1, createdAt: '2026-11-02T00:00:00.000Z' }] }),
     bill({ id: 'flower', customerKey: '花季', state: 'sent', versions: [{ version: 2, createdAt: '2026-11-20T00:00:00.000Z' }] }),
-    bill({ id: 'cheng-gym', customerKey: '承億', customerName: '承億健身房', state: 'pending', versions: [{ version: 1, createdAt: '2026-11-03T00:00:00.000Z' }] }),
+    bill({ id: 'cheng-gym', customerKey: '承億健身房', customerName: '承億健身房', state: 'pending', versions: [{ version: 1, createdAt: '2026-11-03T00:00:00.000Z' }] }),
     bill({ id: 'h2o', customerKey: 'H2O', state: 'sent', versions: [{ version: 1, createdAt: '2026-11-04T00:00:00.000Z' }] }),
     bill({ id: 'december', customerKey: '驛館', state: 'sent', endDate: '2026-12-25', versions: [{ version: 1, createdAt: '2026-12-01T00:00:00.000Z' }] }),
     bill({

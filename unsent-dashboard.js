@@ -165,14 +165,21 @@ function customersFor(parent, items, cases, period) {
     for (const row of cases || []) {
         const key = boardHotelKey(row?.customerKey);
         if (!key.startsWith(`${parent} `) || key.includes('回洗')) continue;
-        if (row.startDate === period.start && row.endDate === period.end) names.add(key);
+        if (caseBillingMonth(row.endDate) === caseBillingMonth(period.end)) names.add(key);
     }
     return names.size ? [...names].sort(byName) : [parent];
 }
 
+function caseBillingMonth(endDate) {
+    const match = String(endDate ?? '').trim().replace(/\//g, '-').match(/^(\d{4})-(\d{1,2})/);
+    if (!match) return '';
+    return `${match[1]}-${match[2].padStart(2, '0')}`;
+}
+
 function findCase(cases, name, period) {
-    return (cases || []).filter(row => boardHotelKey(row?.customerKey) === boardHotelKey(name) && row.startDate === period.start && row.endDate === period.end)
-        .sort((a,b)=>Number(b.customerKey===name)-Number(a.customerKey===name)||String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')))[0] || null;
+    const month = caseBillingMonth(period?.end);
+    return (cases || []).filter(row => !row?.supersededBy && boardHotelKey(row?.customerKey) === boardHotelKey(name) && caseBillingMonth(row.endDate) === month)
+        .sort((a,b)=>Number(b.startDate===period.start && b.endDate===period.end)-Number(a.startDate===period.start && a.endDate===period.end)||Number(b.customerKey===name)-Number(a.customerKey===name)||String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')))[0] || null;
 }
 
 function parentOf(name, parents) {
@@ -225,7 +232,7 @@ export function buildUnsentBoard({ today, baseNames = [], items = [], groups = {
         const parent = parentOf(name, parents);
         const group = parent ? settlementGroupOf(parent, groups) : settlementGroupOf(name, groups);
         const period = periods[group];
-        if (!period || row.startDate !== period.start || row.endDate !== period.end) continue;
+        if (!period || caseBillingMonth(row.endDate) !== caseBillingMonth(period.end)) continue;
         addRow(group, name, findCase(cases, name, period));
     }
     const groupsOut = BILLING_GROUP_ORDER.map(id => {
@@ -426,11 +433,23 @@ export async function loadUnsentBoard(db, fs, today = taipeiToday()) {
     const items = templateSnap.exists() ? (templateSnap.data()?.items || []) : [];
     const baseNames = items.map(item => item?.baseName).filter(Boolean);
     const ends = periodEndDates(currentBillingPeriods(today));
-    const caseSnap = await fs.getDocsFromServer(fs.query(
-        fs.collection(db, 'statement_cases'),
-        fs.where('endDate', 'in', ends),
-    ));
-    const cases = caseSnap.docs.map(row => ({ id: row.id, ...row.data() }));
+    const months = [...new Set(ends.map(end => String(end || '').slice(0, 7)).filter(Boolean))];
+    const snapshots = [];
+    for (const month of months) {
+        const slashMonth = month.replace('-', '/');
+        snapshots.push(await fs.getDocsFromServer(fs.query(
+            fs.collection(db, 'statement_cases'),
+            fs.where('endDate', '>=', `${month}-01`),
+            fs.where('endDate', '<', `${month}-32`),
+        )));
+        snapshots.push(await fs.getDocsFromServer(fs.query(
+            fs.collection(db, 'statement_cases'),
+            fs.where('endDate', '>=', `${slashMonth}/01`),
+            fs.where('endDate', '<', `${slashMonth}/32`),
+        )));
+    }
+    const cases = [...new Map(snapshots.flatMap(snap => snap.docs).map(row => [row.id, { id: row.id, ...row.data() }])).values()]
+        .filter(row => !row.supersededBy);
     return buildUnsentBoard({ today, baseNames, items, groups, cases });
 }
 
