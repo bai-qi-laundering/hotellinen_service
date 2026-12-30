@@ -205,7 +205,7 @@ import {
     statementDeleteConfirmText,
     statementInvoiceReviewPending,
 } from './statement-case.js?v=20261129-bos22';
-import { deliveryChoiceFromClients, statementNotifyEmails } from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
+import { deliveryChoiceFromClients, describeStatementContact, statementNotifyEmails } from './firebase-signature/functions/lib/einvoice-amount.js?v=20261230-combine-email';
 import { resolveSendMethod, statementMailContent } from './firebase-signature/functions/lib/statement-delivery.js?v=20261129-bos22';
 import { createFirestoreRepository, createLocalRepository } from './statement-store.js?v=20261129-funo-kisen';
 import { handoffStatementFile, isPhoneShareDevice } from './statement-file-delivery.js?v=20261031-share-fix';
@@ -247,8 +247,18 @@ async function loadClientRows() {
     }
     return clientRows;
 }
+function caseLookupOptions(item) {
+    const version = latestVersion(item);
+    return {
+        taxId: version?.snapshot?.profile?.taxId || '',
+        title: version?.snapshot?.profile?.name || '',
+    };
+}
+function caseContact(item) {
+    return describeStatementContact(clientRows || [], item?.customerKey, caseLookupOptions(item));
+}
 function caseSendMethod(item) {
-    const choice = deliveryChoiceFromClients(clientRows || [], item?.customerKey);
+    const choice = deliveryChoiceFromClients(clientRows || [], item?.customerKey, caseLookupOptions(item));
     return resolveSendMethod(choice, Boolean(String(item?.lineRecipient || '').trim()));
 }
 function sendMethodLabel(method) {
@@ -377,8 +387,10 @@ function render() {
         meta.className = 'meta';
         const method = caseSendMethod(item);
         const methodText = sendMethodLabel(method);
+        const contact = caseContact(item);
         meta.append(
             metaRow('傳送方式', methodText),
+            metaRow('客戶資料列', contact.matched ? contact.matchedName : '尚未對上'),
             metaRow('LINE 收件名稱', item.lineRecipient || '尚未填寫'),
             metaRow('帳單版本', version ? `V${version.version}` : ''),
             metaRow('寄送格式', version?.sentFormat === 'pdf' ? 'PDF' : (version?.sentFormat === 'xlsx' || method === 'email') ? 'Excel' : '送出時選擇'),
@@ -428,6 +440,8 @@ function render() {
         else if (method === 'email') notes.push('核對的是這一份帳單。按傳送後會先列出信箱與 Excel 對帳單附件，確認才寄出。系統不會自動寄信。');
         else if (method === 'invalid') notes.push('客戶資料表的傳送方式無法辨識，請改成 LINE 或 email。');
         else notes.push('核對的是這一份帳單。Excel 或 PDF 在送出時選擇，傳完 LINE 再登記。');
+        if (method === 'email' && contact.hint) notes.push(contact.hint);
+        else if (!contact.matched && contact.hint) notes.push(contact.hint);
         note.textContent = notes.join('');
         card.append(top, amount, meta, actions, note);
         cards.append(card);
@@ -509,7 +523,9 @@ function showSend(item) {
     $('overlay').classList.add('show');
 }
 function showEmailConfirm(item, version) {
-    const recipients = statementNotifyEmails(clientRows || [], item.customerKey);
+    const lookup = caseLookupOptions(item);
+    const recipients = statementNotifyEmails(clientRows || [], item.customerKey, lookup);
+    const contact = describeStatementContact(clientRows || [], item.customerKey, lookup);
     const mail = version ? statementMailContent(version.snapshot) : null;
     $('dialogTitle').textContent = `用 Email 寄出 · ${dispatchHotelName(item)}`;
     $('dialogBody').replaceChildren();
@@ -520,7 +536,7 @@ function showEmailConfirm(item, version) {
     list.dataset.testid = 'email-recipients';
     list.textContent = recipients.length
         ? `收件信箱：${recipients.join('、')}`
-        : '客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。';
+        : (contact.hint || '客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。');
     const subject = document.createElement('p');
     subject.textContent = mail ? `主旨：${mail.subject}` : '';
     const file = document.createElement('p');
@@ -534,9 +550,11 @@ function showEmailConfirm(item, version) {
 }
 async function sendStatementByEmail(expectedVersion) {
     if (!selected || busy) return;
-    const recipients = statementNotifyEmails(clientRows || [], selected.customerKey);
+    const lookup = caseLookupOptions(selected);
+    const recipients = statementNotifyEmails(clientRows || [], selected.customerKey, lookup);
     if (!recipients.length) {
-        alert('客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。');
+        const contact = describeStatementContact(clientRows || [], selected.customerKey, lookup);
+        alert(contact.hint || '客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。');
         return;
     }
     if (localOnly) {

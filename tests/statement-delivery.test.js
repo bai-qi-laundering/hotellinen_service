@@ -7,12 +7,14 @@ import XLSXStyle from 'xlsx-js-style';
 import {
     clientNotifyEmail,
     deliveryChoiceFromClients,
+    describeStatementContact,
     normalizeDeliveryChoice,
     statementNotifyEmails,
 } from '../firebase-signature/functions/lib/einvoice-amount.js';
 import { STATEMENT_XLSX_MIME, deliverStatementEmail, resolveSendMethod, statementMailContent } from '../firebase-signature/functions/lib/statement-delivery.js';
 import { statementXlsxBuffer } from '../firebase-signature/functions/lib/statement-xlsx.js';
-import { buildStatementWorkbook } from '../statement-case.js';
+import { applySentRegistration, buildStatementWorkbook, publishSnapshot } from '../statement-case.js';
+import { ledger } from '../receivables-core.js';
 
 const StyledXLSX = XLSXStyle?.default || XLSXStyle;
 const header = ['飯店名稱', '請款抬頭名稱', '統一編號', '聯絡人', '聯絡電話', '電子信箱', '付款條件', '付款方式', '出貨地址', '備註', '發票品項', '傳送方式', '對帳單信箱'];
@@ -79,6 +81,72 @@ test('對帳單信箱優先，空白才用電子信箱；發票通知仍只讀�
         ['飯店名稱', '電子信箱'],
         ['承億', 'a@example.com；b@example.com'],
     ], '承億'), ['a@example.com', 'b@example.com']);
+});
+
+test('合併戶帳單名稱是良西+良一，試算表改成良一+良西仍讀得到傳送方式與信箱', () => {
+    const rows = [
+        header,
+        ['良站前', '長揚建設股份有限公司', '27696636', '', '', 'service1@watermarkhotel.com.tw', '', '', '', '', '', 'Line', ''],
+        ['良一+良西', '碧港良居商旅股份有限公司', 53589534, '', '', 'liang@example.com', '', '', '', '', '', 'email', ''],
+        ['', '碧港良居商旅股份有限公司', 53589534, '', '', '', '', '', '', '', '', 'Line', ''],
+    ];
+    for (const key of ['良西+良一', '良一+良西', '良一', '良西', '良一良西']) {
+        assert.equal(deliveryChoiceFromClients(rows, key), 'email', key);
+        assert.deepEqual(statementNotifyEmails(rows, key), ['liang@example.com'], key);
+        assert.equal(clientNotifyEmail(rows, key), 'liang@example.com', key);
+    }
+    const statementMailbox = [
+        header,
+        ['良一＋良西', '碧港良居商旅股份有限公司', '53589534', '', '', 'invoice@example.com', '', '', '', '', '', 'Email', 'statement@example.com'],
+    ];
+    assert.deepEqual(statementNotifyEmails(statementMailbox, '良西+良一'), ['statement@example.com']);
+    const twoRows = [
+        header,
+        ['良西', '碧港良居商旅股份有限公司', '53589534', '', '', 'west@example.com', '', '', '', '', '', 'Email', ''],
+        ['良一', '碧港良居商旅股份有限公司', '53589534', '', '', 'east@example.com', '', '', '', '', '', 'Email', ''],
+    ];
+    assert.equal(deliveryChoiceFromClients(twoRows, '良西+良一'), 'email');
+    assert.deepEqual(statementNotifyEmails(twoRows, '良西+良一'), ['west@example.com']);
+});
+
+test('合併戶改成不相干的飯店名稱時，仍可用唯一統編對上；對不到就說明原因', () => {
+    const renamed = [
+        header,
+        ['碧港良居', '碧港良居商旅股份有限公司', '53589534', '', '', 'liang@example.com', '', '', '', '', '', 'Email', ''],
+    ];
+    assert.deepEqual(statementNotifyEmails(renamed, '良西+良一'), ['liang@example.com']);
+    assert.equal(clientNotifyEmail(renamed, '良西+良一', { taxId: '53589534' }), 'liang@example.com');
+    const missing = describeStatementContact([
+        header,
+        ['承億', '承億酒店', '90373873', '', '', 'a@example.com', '', '', '', '', '', 'Email', ''],
+    ], '良西+良一', { taxId: '53589534' });
+    assert.equal(missing.matched, false);
+    assert.match(missing.hint, /對不到這張帳單的客戶列/);
+    assert.match(missing.hint, /良西\+良一/);
+    const blankMail = describeStatementContact([
+        header,
+        ['良一+良西', '碧港良居商旅股份有限公司', '53589534', '', '', '', '', '', '', '', '', 'Email', ''],
+    ], '良西+良一');
+    assert.equal(blankMail.matched, true);
+    assert.equal(blankMail.matchedName, '良一+良西');
+    assert.match(blankMail.hint, /對帳單信箱/);
+    assert.match(blankMail.hint, /電子信箱/);
+});
+
+test('合併戶對帳單登記寄出後會進入貨款登記', async () => {
+    const snapshot = {
+        customerKey: '良西+良一',
+        startDate: '2026-10-26',
+        endDate: '2026-11-25',
+        profile: { name: '碧港良居商旅股份有限公司', taxId: '53589534' },
+        departments: [{ name: '良西 房務', total: 100, summary: [], records: [] }],
+        totals: { afterRebate: 100, tax: 5 },
+    };
+    const { doc } = await publishSnapshot(null, snapshot, '2026-11-25');
+    assert.equal(ledger(doc), null);
+    const sent = applySentRegistration(doc, 1, 'xlsx', '2026-11-26');
+    assert.equal(ledger(sent).amount, 105);
+    assert.equal(ledger(sent).snapshot.customerKey, '良西+良一');
 });
 
 test('信件主旨可讀，附件為 .xlsx 對帳單檔案且檔名不含年月兩個字', () => {
@@ -172,6 +240,9 @@ test('產生對帳單與結帳排程不會寄信，且寄信走 Excel 附件而�
     assert.match(dispatch, /傳送 · /);
     assert.match(dispatch, /對帳單信箱/);
     assert.match(dispatch, /傳送方式：Email/);
+    assert.match(dispatch, /describeStatementContact/);
+    assert.match(dispatch, /客戶資料列/);
+    assert.match(dispatch, /contact\.hint/);
     assert.match(confirm, /收件信箱/);
     assert.match(confirm, /Excel 對帳單/);
     assert.doesNotMatch(confirm, /httpsCallable/);

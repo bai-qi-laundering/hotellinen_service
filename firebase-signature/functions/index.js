@@ -267,7 +267,12 @@ export const issueStatementInvoice = onCall(einvoiceOptions, async request => {
         const config = einvoiceConfig();
         const snap = await db.collection('statement_cases').doc(caseId).get();
         const clients = await financeClientRows();
-        const buyerEmail = clientNotifyEmail(clients, snap.exists ? snap.data()?.customerKey : '');
+        const caseData = snap.exists ? snap.data() || {} : {};
+        const latestVersion = (Array.isArray(caseData.versions) ? caseData.versions : []).find(row => Number(row?.version) === Number(caseData.latestVersion));
+        const buyerEmail = clientNotifyEmail(clients, caseData.customerKey || latestVersion?.snapshot?.customerKey || '', {
+            taxId: latestVersion?.snapshot?.profile?.taxId,
+            title: latestVersion?.snapshot?.profile?.name,
+        });
         return await issueStatement({
             db,
             send: (path, body) => postEinvoice(`${config.host}${path}`, body),
@@ -326,11 +331,15 @@ export const sendStatementEmail = onCall({
         if (!versionRow?.snapshot) throw new HttpsError('not-found', '找不到這一版帳單的明細，無法產生 Excel 對帳單檔案。');
         const customerKey = data.customerKey || versionRow.snapshot.customerKey || '';
         const clients = await financeClientRows();
-        const choice = deliveryChoiceFromClients(clients, customerKey);
+        const lookup = {
+            taxId: versionRow.snapshot?.profile?.taxId,
+            title: versionRow.snapshot?.profile?.name,
+        };
+        const choice = deliveryChoiceFromClients(clients, customerKey, lookup);
         const method = resolveSendMethod(choice, Boolean(String(data.lineRecipient || '').trim()));
         if (method === 'invalid') throw new HttpsError('failed-precondition', '客戶資料表的傳送方式無法辨識。請改成 LINE 或 email。這封沒有寄出。');
         if (method !== 'email') throw new HttpsError('failed-precondition', '這家的傳送方式是 LINE，沒有寄信。');
-        const recipients = statementNotifyEmails(clients, customerKey);
+        const recipients = statementNotifyEmails(clients, customerKey, lookup);
         if (!recipients.length) throw new HttpsError('failed-precondition', '客戶資料表沒有對帳單信箱，也沒有電子信箱，不能寄出。');
         const user = String(smtpUser.value() || '').trim();
         const pass = String(smtpPass.value() || '').trim();

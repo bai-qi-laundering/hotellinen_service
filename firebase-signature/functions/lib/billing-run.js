@@ -19,6 +19,7 @@ import {
     rowsForPeriod,
 } from './auto-close.js';
 import { regroupBillingJobs } from './statement-groups.js';
+import { sheetProfileFor } from './logistics-items.js';
 import './flower-branch.js';
 
 // 鼎王按部門出帳；然一將客衣獨立出帳，其餘部門仍歸然一。
@@ -299,7 +300,7 @@ export async function runBillingDay({
 
     if (pending.length) {
         const context = await pricingContext(db, masterUrl, fetchFn, backoffMs, template);
-        const jobs = regroupBillingJobs(pending, name => context.sheetClients?.[name]);
+        const jobs = regroupBillingJobs(pending, name => sheetProfileFor(context.sheetClients, name));
         const documentsByHotel = new Map();
         for (const job of jobs) {
             for (const part of job.jobs) if (part.documents) documentsByHotel.set(part.hotel, part.documents);

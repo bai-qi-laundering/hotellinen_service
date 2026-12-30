@@ -4,8 +4,8 @@ import {ledger,applyLedger,invoiceState,matchesLedgerFilter,paymentRegistered} f
 import {buildLedgerWorkbook} from './receivables-export.js?v=20261215-ledger';
 import {formatCardAmount,statementDeleteBlockReason,statementDeleteConfirmText} from './statement-case.js?v=20261129-bos22';
 import {createFirestoreRepository,createLocalRepository} from './statement-store.js?v=20261129-funo-kisen';
-import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261129-bos22';
-import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
+import {defaultItemDescription,missingTaxIdMessage,resolveItemDescription} from './firebase-signature/functions/lib/einvoice-amount.js?v=20261230-combine-email';
+import {clientProfileAliases} from './firebase-signature/functions/lib/logistics-items.js?v=20261230-combine-email';
 import {ledgerInvoiceLines} from './firebase-signature/functions/lib/einvoice-failure.js?v=20261128-invoice-date';
 import {pinnedBillingGroup} from './firebase-signature/functions/lib/auto-close.js?v=20261202-first-day';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js';

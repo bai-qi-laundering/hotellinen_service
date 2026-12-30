@@ -1,5 +1,6 @@
 // 同統編仍以不同出帳對象建立案件；不改物流或計價來源名稱。
 import './flower-branch.js';
+import { combinedAccountTaxId, combinedLookupNames } from './statement-groups.js';
 
 export function statementCustomerKey(parentCompany, hotelName = '', deptName = '') {
     const namedDept = String(deptName || '').trim();
@@ -32,12 +33,29 @@ function yiguanRestaurantClient(value) {
     return statementCustomerKey(value, value, '') === '驛館-餐廳';
 }
 
+function uniqueAliasNames(names) {
+    const out = [];
+    for (const name of names) {
+        const text = String(name || '').trim();
+        if (!text || out.some(existing => compactClientLabel(existing) === compactClientLabel(text))) continue;
+        out.push(text);
+    }
+    return out;
+}
+
 // 驛館餐廳有自己的客戶列時用那一列的抬頭與信箱；沒有才沿用驛館。
+// 良西+良一合併戶可對上試算表的「良一+良西」、成員舊名，或拿掉加號後的寫法。
 export function clientProfileAliases(customerKey) {
     const key = String(customerKey || '').trim();
     if (key === '然一-客衣') return ['然一'];
     if (yiguanRestaurantClient(key)) return ['驛館 法餐', '驛館 酒吧', '驛館餐廳', '驛館-餐廳', '驛館'];
+    const combined = combinedLookupNames(key);
+    if (combined.length) return uniqueAliasNames([key, ...combined]);
     return key ? [key] : [];
+}
+
+function profileTaxId(profile) {
+    return String(profile?.taxId || '').replace(/\.0$/, '').replace(/\D/g, '');
 }
 
 export function sheetProfileFor(clients, customerKey, normalizeKey = compactClientLabel) {
@@ -47,7 +65,12 @@ export function sheetProfileFor(clients, customerKey, normalizeKey = compactClie
         const exact = Object.entries(clients || {}).find(([name]) => compactClientLabel(name) === wanted || normalizeKey(name) === normalizeKey(alias));
         if (exact) return exact[1];
     }
-    return null;
+    const taxId = combinedAccountTaxId(customerKey);
+    if (!taxId) return null;
+    const hits = Object.entries(clients || {}).filter(([, profile]) => profileTaxId(profile) === taxId);
+    if (hits.length === 1) return hits[0][1];
+    const named = hits.filter(([name]) => combinedLookupNames(customerKey).some(alias => compactClientLabel(alias) === compactClientLabel(name)));
+    return named.length === 1 ? named[0][1] : null;
 }
 
 // Display names may change in finance; the inventory source name stays stable.
