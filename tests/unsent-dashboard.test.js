@@ -268,7 +268,8 @@ test('the dashboard query stays on the current period and does not listen', () =
     const source = readFileSync(new URL('../unsent-dashboard.js', import.meta.url), 'utf8');
     assert.equal(source.includes('onSnapshot'), false);
     assert.equal(source.includes('logistics_records'), false);
-    assert.match(source, /where\('endDate', 'in'/);
+    assert.match(source, /where\('endDate', '>='/);
+    assert.match(source, /caseBillingMonth/);
     assert.match(source, /getDocFromServer/);
     assert.match(source, /getDocsFromServer/);
     const dispatch = readFileSync(new URL('../statement-dispatch.html', import.meta.url), 'utf8');

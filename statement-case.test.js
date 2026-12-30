@@ -18,6 +18,8 @@ import {
     statementDeleteConfirmText,
     statementFileBase,
     statementFileLabel,
+    mergeBillingMonthDuplicates,
+    statementBillingMonth,
 } from './statement-case.js';
 import { statementFileBase as cloudFileBase } from './firebase-signature/functions/lib/statement-case.js';
 import { createFirestoreRepository, createLocalRepository } from './statement-store.js';
@@ -92,7 +94,9 @@ function memoryFirestore(options = {}) {
     };
     const fns = {
         doc(_db, collection, id) { return { id, path: `${collection}/${id}` }; },
-        collection() { return {}; },
+        collection() { return { kind: 'collection' }; },
+        query(ref, ...clauses) { return { kind: 'query', clauses }; },
+        where(field, op, value) { return { field, op, value }; },
         async getDocsFromServer() {
             return {
                 docs: [...paths.entries()]
@@ -411,4 +415,144 @@ test('刪除會拿掉送件案件、自動產生標記和良西+良一成員標�
     const listed = await repo.list();
     assert.equal(listed.cases.length, 1);
     assert.equal(listed.cases[0].customerKey, '良西+良一');
+});
+
+function boli(startDate, amount) {
+    return snapshotFromParts({
+        customerKey: '鉑麗',
+        startDate,
+        endDate: '2026-12-25',
+        lineRecipient: startDate === '2026-12-01' ? '鉑麗-楊文仁' : '文仁',
+        profile: {
+            name: '元盛葡萄貴興股份有限公司晉理分公司',
+            taxId: '12345678',
+            contact: '楊文仁',
+            phone: '07-0000000',
+            address: '高雄市',
+            terms: '月結',
+            method: '匯款',
+        },
+        departments: [{
+            name: '鉑麗 房務',
+            total: amount,
+            summary: [{ item: '床單', qty: 1, price: amount, amt: amount }],
+            records: [{ date: startDate, item: '床單', qty: 1, price: amount, amt: amount, docId: startDate }],
+        }],
+        totals: {
+            grandTotal: amount,
+            rounded: amount,
+            managementFee: { percent: '', amount: 0 },
+            rebate: { percent: '', amount: 0 },
+            afterRebate: amount,
+            tax: Math.round(amount * 0.05),
+        },
+    });
+}
+
+test('帳款月份看結束日，25號結與月底結的不同月份不會併成同一筆', () => {
+    assert.equal(statementBillingMonth('2026-12-25'), '2026-12');
+    assert.equal(statementBillingMonth('2026/12/25'), '2026-12');
+    assert.equal(statementBillingMonth({ endDate: '2026-11-25' }), '2026-11');
+    assert.equal(statementBillingMonth('2026-12-31'), '2026-12');
+    assert.equal(statementBillingMonth('2026-11-30'), '2026-11');
+});
+
+test('同一客戶同一帳款月份改日期再產生會覆蓋原案件，不會多一筆', async () => {
+    const storage = memoryStorage();
+    const backend = memoryFirestore();
+    const repo = createFirestoreRepository(backend.db, backend.fns, storage);
+    const first = await repo.publish(boli('2026-11-26', 146309), '2026-12-25T08:00:00.000Z', { force: true });
+    await repo.register(first.doc.id, 1, 'xlsx', '2026-12-25T08:11:00.000Z');
+    const second = await repo.publish(boli('2026-12-01', 127385), '2026-12-27T03:49:00.000Z', { force: true });
+    assert.equal(second.doc.id, first.doc.id);
+    assert.equal(second.doc.startDate, '2026-12-01');
+    assert.equal(second.doc.endDate, '2026-12-25');
+    assert.equal(ledger(second.doc).amount, payableAmount(boli('2026-12-01', 127385)));
+    const listed = await repo.list({ month: '2026-12' });
+    assert.equal(listed.cases.length, 1);
+    assert.equal(listed.cases[0].id, first.doc.id);
+    const novemberSnapshot = snapshotFromParts({ ...boli('2026-10-26', 1000), startDate: '2026-10-26', endDate: '2026-11-25' });
+    const november = await repo.publish(novemberSnapshot, '2026-11-25T01:00:00.000Z', { force: true });
+    assert.notEqual(november.doc.id, first.doc.id);
+    assert.equal((await repo.list({ month: '2026-12' })).cases.length, 1);
+    assert.equal((await repo.list({ month: '2026-11' })).cases.length, 1);
+});
+
+test('既有同月兩筆會在讀取時合併，發票號碼留在存活案件上', async () => {
+    const older = await publishSnapshot(null, boli('2026-11-26', 146309), '2026-12-25T08:00:00.000Z');
+    const newer = await publishSnapshot(null, boli('2026-12-01', 127385), '2026-12-27T03:00:00.000Z');
+    const olderSent = applySentRegistration({ ...older.doc, id: 'case_old' }, 1, 'xlsx', '2026-12-25T08:11:00.000Z');
+    const newerSent = applySentRegistration({ ...newer.doc, id: 'case_new' }, 1, 'xlsx', '2026-12-27T03:49:00.000Z');
+    const invoiced = {
+        ...newerSent,
+        invoiceStatus: 'invoiced',
+        invoicedVersion: 1,
+        invoiceNumber: 'HW14208935',
+        invoiceDate: '2026-12-28',
+        invoiceRecord: { number: 'HW14208935', date: '2026-12-28', amount: payableAmount(boli('2026-12-01', 127385)), version: 1 },
+    };
+    const merged = mergeBillingMonthDuplicates([olderSent, invoiced], '2026-12-30T00:00:00.000Z');
+    assert.equal(merged.survivor.id, 'case_new');
+    assert.equal(merged.survivor.invoiceNumber, 'HW14208935');
+    assert.equal(merged.survivor.invoiceDate, '2026-12-28');
+    assert.equal(merged.survivor.startDate, '2026-12-01');
+    assert.equal(merged.superseded.length, 1);
+    assert.equal(merged.superseded[0].id, 'case_old');
+    assert.equal(merged.superseded[0].supersededBy, 'case_new');
+    assert.equal(ledger(merged.survivor).amount, payableAmount(boli('2026-12-01', 127385)));
+
+    const storage = memoryStorage();
+    const backend = memoryFirestore();
+    backend.paths.set('statement_cases/case_old', olderSent);
+    backend.paths.set('statement_cases/case_new', invoiced);
+    const repo = createFirestoreRepository(backend.db, backend.fns, storage);
+    const listed = await repo.list({ skipFlush: true, month: '2026-12' });
+    assert.equal(listed.cases.length, 1);
+    assert.equal(listed.cases[0].invoiceNumber, 'HW14208935');
+    assert.equal(backend.paths.get('statement_cases/case_old').supersededBy, 'case_new');
+    assert.equal(backend.paths.get('statement_cases/case_new').invoiceNumber, 'HW14208935');
+});
+
+test('舊案有發票、新案沒有時，合併後仍保留發票並標示開票後有變', async () => {
+    const older = await publishSnapshot(null, boli('2026-11-26', 146309), '2026-12-25T08:00:00.000Z');
+    const newer = await publishSnapshot(null, boli('2026-12-01', 127385), '2026-12-27T03:00:00.000Z');
+    const olderSent = applySentRegistration({ ...older.doc, id: 'case_old' }, 1, 'xlsx', '2026-12-25T08:11:00.000Z');
+    const newerSent = applySentRegistration({ ...newer.doc, id: 'case_new' }, 1, 'xlsx', '2026-12-27T03:49:00.000Z');
+    const invoicedOld = {
+        ...olderSent,
+        invoiceStatus: 'invoiced',
+        invoicedVersion: 1,
+        invoiceNumber: 'HW14208935',
+        invoiceDate: '2026-12-28',
+        invoiceRecord: { number: 'HW14208935', date: '2026-12-28', amount: payableAmount(boli('2026-11-26', 146309)), version: 1 },
+    };
+    const merged = mergeBillingMonthDuplicates([invoicedOld, newerSent], '2026-12-30T00:00:00.000Z');
+    assert.equal(merged.survivor.id, 'case_new');
+    assert.equal(merged.survivor.invoiceNumber, 'HW14208935');
+    assert.equal(merged.survivor.invoiceStatus, 'invoiced');
+    assert.ok(Number(merged.survivor.latestVersion) > Number(merged.survivor.invoicedVersion));
+    assert.equal(merged.survivor.state, 'sent');
+});
+
+test('不同部門的同一帳款月份仍是兩筆，入帳確認會對到合併後的版本', async () => {
+    const storage = memoryStorage();
+    const backend = memoryFirestore();
+    const repo = createFirestoreRepository(backend.db, backend.fns, storage);
+    const hotel = await repo.publish(snapshotFromParts({ ...boli('2026-12-01', 1000), customerKey: '然一' }), '2026-12-25T01:00:00.000Z', { force: true });
+    const guest = await repo.publish(snapshotFromParts({ ...boli('2026-12-01', 2000), customerKey: '然一-客衣' }), '2026-12-25T01:00:00.000Z', { force: true });
+    assert.notEqual(hotel.doc.id, guest.doc.id);
+    assert.equal((await repo.list({ month: '2026-12' })).cases.length, 2);
+
+    const older = await publishSnapshot(null, boli('2026-11-26', 146309), '2026-12-25T08:00:00.000Z');
+    const newer = await publishSnapshot(null, boli('2026-12-01', 127385), '2026-12-27T03:00:00.000Z');
+    const olderSent = applySentRegistration({ ...older.doc, id: 'case_old' }, 1, 'xlsx', '2026-12-25T08:11:00.000Z');
+    const newerSent = {
+        ...applySentRegistration({ ...newer.doc, id: 'case_new' }, 1, 'xlsx', '2026-12-27T03:49:00.000Z'),
+        paymentConfirmation: { version: 1, at: '2026-12-29T00:00:00.000Z' },
+        collectionRecord: { receivedAmount: 133754, receivedDate: '2026-12-29' },
+    };
+    const merged = mergeBillingMonthDuplicates([olderSent, newerSent], '2026-12-30T00:00:00.000Z');
+    assert.equal(merged.survivor.id, 'case_new');
+    assert.equal(merged.survivor.paymentConfirmation.version, merged.survivor.latestVersion);
+    assert.equal(merged.survivor.collectionRecord.receivedAmount, 133754);
 });
