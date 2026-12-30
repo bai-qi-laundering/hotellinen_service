@@ -170,6 +170,8 @@ function normalizeClientLookupKey(v) {
 
 function resolveClientProfile(comp) {
     if (!comp) return null;
+    const direct = sheetProfileFor(sheetClients, comp, normalizeClientLookupKey);
+    if (direct?.name || direct?.taxId) return direct;
     const members = membersOfStatementTarget(comp);
     if (members.length > 1) {
         for (const member of members) {

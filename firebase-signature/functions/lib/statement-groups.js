@@ -3,7 +3,11 @@
 // 然一／客衣、驛館／餐廳即使統編相同也不在這份名單，維持各自一張。
 
 export const COMBINED_ACCOUNTS = Object.freeze([
-    Object.freeze({ key: '良西+良一', members: Object.freeze(['良西', '良一']) }),
+    Object.freeze({
+        key: '良西+良一',
+        members: Object.freeze(['良西', '良一']),
+        taxId: '53589534',
+    }),
 ]);
 
 export function normalizeAccountText(value) {
@@ -44,7 +48,58 @@ export function accountKeyForCustomer(name) {
     if (isCombinedAccountKey(key)) {
         return matchingCombinedAccount([...memberSet(key)])?.key || '';
     }
-    return COMBINED_ACCOUNTS.find(account => account.members.includes(key))?.key || '';
+    const memberHit = COMBINED_ACCOUNTS.find(account => account.members.includes(key))?.key || '';
+    if (memberHit) return memberHit;
+    return combinedAccountForName(key)?.key || '';
+}
+
+function compactCombinedLabel(value) {
+    return normalizeAccountText(value).replace(/[+＋]/g, '');
+}
+
+// 試算表把合併客戶改成「良一+良西」「良一良西」這類名稱時，仍對回同一戶。
+export function combinedAccountForName(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    const members = [...memberSet(text)];
+    const matched = matchingCombinedAccount(members);
+    if (matched) return matched;
+    const compact = compactCombinedLabel(text);
+    if (!compact) return null;
+    return COMBINED_ACCOUNTS.find(account => {
+        const labels = account.members.map(name => compactCombinedLabel(name));
+        const joined = labels.join('');
+        const reversed = [...labels].reverse().join('');
+        const sorted = [...labels].sort().join('');
+        return compact === joined || compact === reversed || compact === sorted;
+    }) || null;
+}
+
+export function combinedLookupNames(value) {
+    const text = String(value ?? '').trim();
+    if (!text) return [];
+    const account = combinedAccountForName(text)
+        || COMBINED_ACCOUNTS.find(item => item.members.includes(text) || item.key === text)
+        || null;
+    if (!account) return [];
+    const reversed = [...account.members].reverse().join('+');
+    const names = [
+        text,
+        account.key,
+        reversed,
+        account.members.join(''),
+        [...account.members].reverse().join(''),
+        [...account.members].sort().join(''),
+        ...account.members,
+    ];
+    return [...new Set(names.map(name => String(name || '').trim()).filter(Boolean))];
+}
+
+export function combinedAccountTaxId(value) {
+    const account = combinedAccountForName(value)
+        || COMBINED_ACCOUNTS.find(item => item.members.includes(String(value ?? '').trim()))
+        || null;
+    return account?.taxId || '';
 }
 
 // 勾選或待產清單裡，已知組合的每一家都在，而且試算表抬頭與統編一致（或兩邊都還沒讀到），才合成一份。

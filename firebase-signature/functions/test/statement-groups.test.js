@@ -4,10 +4,13 @@ import { createInvoiceEngine } from '../lib/invoice-engine.js';
 import { isFixedHotelCase } from '../../../receivables-core.js';
 import {
     accountKeyForCustomer,
+    combinedAccountForName,
+    combinedLookupNames,
     isCombinedAccountKey,
     regroupBillingJobs,
     statementSelectionGroups,
 } from '../lib/statement-groups.js';
+import { sheetProfileFor } from '../lib/logistics-items.js';
 
 const liang = {
     良西: { name: '碧港良居商旅股份有限公司', taxId: '53589534' },
@@ -30,8 +33,18 @@ test('same title and tax id combine only a known account, in the payment-account
     }), []);
     assert.equal(accountKeyForCustomer('良一'), '良西+良一');
     assert.equal(accountKeyForCustomer('良西+良一'), '良西+良一');
+    assert.equal(accountKeyForCustomer('良一+良西'), '良西+良一');
+    assert.equal(accountKeyForCustomer('良一良西'), '良西+良一');
+    assert.equal(combinedAccountForName('良一+良西')?.key, '良西+良一');
+    assert.equal(combinedLookupNames('良西+良一').includes('良一+良西'), true);
     assert.equal(isCombinedAccountKey('良一＋良西'), true);
     assert.equal(isCombinedAccountKey('富野+英迪格'), false);
+    const renamedClients = {
+        '良一+良西': { name: '碧港良居商旅股份有限公司', taxId: '53589534', email: 'liang@example.com' },
+    };
+    assert.equal(sheetProfileFor(renamedClients, '良西+良一').email, 'liang@example.com');
+    assert.equal(sheetProfileFor(renamedClients, '良一').name, '碧港良居商旅股份有限公司');
+    assert.equal(sheetProfileFor({ 碧港良居: { name: '碧港良居商旅股份有限公司', taxId: '53589534' } }, '良西+良一').taxId, '53589534');
     assert.equal(isFixedHotelCase({ customerKey: '良一＋良西' }), true);
     assert.equal(isFixedHotelCase({ customerKey: '富野+英迪格' }), false);
 });

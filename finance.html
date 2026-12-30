@@ -519,8 +519,8 @@ import { renderStatementHtml, buildStatementWorkbook, statementFileBase, snapsho
 import { sumCustomerReceivables, sumGroupFigures } from './firebase-signature/functions/lib/receivable.js?v=20261031-receivable';
 import { attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parsePriceCell, sheetPricesFromRows, unitPriceForRecord } from './firebase-signature/functions/lib/price-catalog.js?v=20261128-dept-alias';
 import { createFirestoreRepository } from './statement-store.js?v=20261230-month-dedupe';
-import { sheetProfileFor, statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261129-funo-kisen';
-import { membersOfStatementTarget, statementSelectionGroups } from './firebase-signature/functions/lib/statement-groups.js?v=20261125-combine';
+import { sheetProfileFor, statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261230-combine-email';
+import { membersOfStatementTarget, statementSelectionGroups } from './firebase-signature/functions/lib/statement-groups.js?v=20261230-combine-email';
 import { settlementGroup } from './firebase-signature/functions/lib/auto-close.js?v=20261212-editable';
 import { attributeDriver, isDriverPerformanceExcluded, parseRouteSheet, parseScheduleSheet, planDriverWritebacks, commitDriverWritebacks } from './driver-attribution.js?v=20261113-unsigned-lock';
 
@@ -2496,6 +2496,8 @@ function normalizeClientLookupKey(v) {
     return String(v ?? '').normalize('NFKC').replace(/[\s\u3000\-－–—_]/g,'').replace(/ㄧ/g,'一').trim().toLowerCase();
 }
 function exactClientProfile(comp) {
+    const named = sheetProfileFor(sheetClients, comp, normalizeClientLookupKey);
+    if (named) return named;
     const members = membersOfStatementTarget(comp);
     if (members.length > 1) {
         for (const member of members) {
@@ -2513,6 +2515,8 @@ function exactClientProfile(comp) {
 }
 function resolveClientProfile(comp) {
     if (!comp) return null;
+    const direct = sheetProfileFor(sheetClients, comp, normalizeClientLookupKey);
+    if (direct?.name || direct?.taxId) return direct;
     const members = membersOfStatementTarget(comp);
     if (members.length > 1) {
         for (const member of members) {

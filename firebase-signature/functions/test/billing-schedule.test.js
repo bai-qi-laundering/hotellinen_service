@@ -490,3 +490,26 @@ test('良一 and 良西 with the same sheet title become one statement and a rer
     assert.equal(db.queries.length, queriesAfterFirst);
     assert.equal(http.calls(), fetchesAfterFirst);
 });
+
+test('試算表把良一良西合併改名成良一+良西後，仍產生同一張良西+良一對帳單', async () => {
+    const db = fakeDb({
+        docs: baseDocs({ 良一: '25th', 良西: '25th' }, [
+            { baseName: '良一', hotel: '良一 房務', deptName: '房務', item: '床單' },
+            { baseName: '良西', hotel: '良西 房務', deptName: '房務', item: '床單' },
+        ]),
+        receipts: [
+            { id: 'east', data: { date: '2026-10-10', hotelKeyword: '良一', deptName: '房務', items: [{ itemName: '床單', actualQty: 2, price: 10 }] } },
+            { id: 'west', data: { date: '2026-10-12', hotelKeyword: '良西', deptName: '房務', clientSig: 'signed', items: [{ itemName: '床單', actualQty: 4, price: 10 }] } },
+        ],
+    });
+    const http = masterFetch([
+        ['良一+良西', '碧港良居商旅股份有限公司', '53589534'],
+    ]);
+    const result = await runBillingDay({ db, date: '2026-10-25', masterUrl: MASTER, fetchFn: http.fetchFn, logger: { info() {}, warn() {} }, backoffMs: 0 });
+    assert.equal(result.failures.length, 0);
+    const bills = casesOf(db);
+    assert.equal(bills.length, 1);
+    assert.equal(bills[0].customerKey, '良西+良一');
+    assert.equal(bills[0].versions[0].snapshot.profile.taxId, '53589534');
+    assert.equal(bills[0].versions[0].snapshot.profile.name, '碧港良居商旅股份有限公司');
+});
