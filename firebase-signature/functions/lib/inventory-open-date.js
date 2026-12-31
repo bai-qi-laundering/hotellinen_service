@@ -21,15 +21,14 @@
         const name = norm(hotel);
         if (name === '承億休閒' || name === '承億健身房') return '承億';
         if (name === '日航休閒' || name === '日航休閒中心') return '日航';
-        // 巨蛋一般不一定每天有，日期跟著巨蛋。
-        if (name === '巨蛋一般') return '巨蛋';
         // 富野汽旅的物流單寫在富野底下（汽旅 房務）；富野制服也跟著富野。
         if (name === '富野汽旅' || name === '富野制服') return '富野';
         return name;
     }
     // H2O、花季（含 A/C 館）的制服不受簽收批次鎖。
     // 沒有固定收送的飯店：開單日期不受限，現場自己選。
-    const FREE_DATE_HOTELS = ['雅樂十刻', '雅樂廚苑'];
+    // 巨蛋一般是獨立部門、不跟簽單規則，現場自己選日期，也不影響巨蛋。
+    const FREE_DATE_HOTELS = ['雅樂十刻', '雅樂廚苑', '巨蛋一般'];
     // 自成一批的部門，但飯店本身被簽收時也一起開下一批（日期照部門自己的收送日）。
     const LINKED_DEPARTMENTS = { 好六: ['特處'], 花季: ['特處'], H2O: ['特處'], 驛館: ['特處'], 捷中正: ['特處'] };
     function usesReceiptLock(base, department) {
