@@ -508,7 +508,7 @@ body { background: white; padding: 0; margin: 0; }
      此處不再顯示盤點／物流連結，避免混入財務操作畫面。 -->
 
 <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
-<script src="firebase-signature/functions/lib/flower-branch.js?v=20261231-dome-merge"></script>
+<script src="firebase-signature/functions/lib/flower-branch.js?v=20261231-dome-price"></script>
 <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxkUiqCGa85QiI8P91p4DEnd6exOuQ4VnBt4r-hrrQHImE-3Bg0KO3yVR3_EbG5yHovtA/exec";
@@ -517,7 +517,7 @@ import { initializeFirestore, memoryLocalCache, collection, getDocs, getDocsFrom
 import { normalizeItemName, applyFinanceItemNames, legacyDatePrefixes, billingReceiptItems, financeItemSnapshot, orderStatementSnapshot, receiptItemRanks, splitDepartmentLabel } from './logistics-items.js?v=20261129-funo-kisen';
 import { renderStatementHtml, buildStatementWorkbook, statementFileBase, snapshotFromParts } from './statement-case.js?v=20261230-month-dedupe';
 import { sumCustomerReceivables, sumGroupFigures } from './firebase-signature/functions/lib/receivable.js?v=20261031-receivable';
-import { attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parsePriceCell, sheetPricesFromRows, unitPriceForRecord } from './firebase-signature/functions/lib/price-catalog.js?v=20261128-dept-alias';
+import { attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parsePriceCell, sheetPricesFromRows, unitPriceForRecord } from './firebase-signature/functions/lib/price-catalog.js?v=20261231-dome-price';
 import { createFirestoreRepository } from './statement-store.js?v=20261230-month-dedupe';
 import { sheetProfileFor, statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261230-combine-email';
 import { membersOfStatementTarget, statementSelectionGroups } from './firebase-signature/functions/lib/statement-groups.js?v=20261230-combine-email';

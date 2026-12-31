@@ -129,6 +129,12 @@ function priceHotels(hotel) {
     for (const extra of globalThis.FlowerBranch?.priceLookupLabels?.(name) || []) {
         if (extra && !labels.includes(extra)) labels.push(extra);
     }
+    // 結帳頁的 flower-branch 模組可能仍是舊快取。巨蛋一般處理的舊價目鍵在這裡再補一次。
+    if (name === '巨蛋 一般處理' || name === '巨蛋 一般清洗' || name === '巨蛋一般 一般處理' || name === '巨蛋 一般 一般處理') {
+        for (const extra of ['巨蛋 一般 一般處理', '巨蛋一般 一般處理', '巨蛋 一般處理', '巨蛋 一般清洗']) {
+            if (extra !== name && !labels.includes(extra)) labels.push(extra);
+        }
+    }
     return labels;
 }
 

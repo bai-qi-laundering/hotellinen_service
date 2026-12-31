@@ -39,6 +39,14 @@ test('Firebase keeps the earlier price until the next effective date', () => {
     assert.equal(datedPrice(rules, '鈞怡 房務', '床單', '2026-08-31'), null);
 });
 
+test('巨蛋一般處理 finds the older Firebase price key after the department fold', () => {
+    const customPrices = { '巨蛋 一般 一般處理_床墊': 27.6, '巨蛋 一般 一般處理_羽毛被': 110.4 };
+    assert.equal(catalogPrice({ hotel: '巨蛋 一般處理', item: '床墊', customPrices, sheetPrices: {} }).price, 27.6);
+    assert.equal(catalogPrice({ hotel: '巨蛋 一般清洗', item: '床墊', customPrices, sheetPrices: {} }).price, 27.6);
+    assert.equal(catalogPrice({ hotel: '巨蛋一般 一般處理', item: '羽毛被', customPrices, sheetPrices: {} }).price, 110.4);
+    assert.equal(catalogPrice({ hotel: '巨蛋 房務', item: '床墊', customPrices, sheetPrices: {} }).price, null);
+});
+
 test('a blank sheet cell falls back to the Firebase catalog instead of billing zero', () => {
     const sheetPrices = sheetPricesFromRows([
         ['飯店名稱', '部門分類', '品項名稱', '價格'],

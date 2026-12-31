@@ -412,6 +412,20 @@ test('富野 and 富野汽旅 stay distinct, while known aliases still fold', ()
     assert.equal(statementCustomerKey('驛館', '驛館 餐廳', '餐廳'), '驛館-餐廳');
     assert.equal(branch.hotelOwns('巨蛋', '巨蛋一般', '一般處理'), true);
     assert.equal(branch.departmentUnder('巨蛋', '巨蛋一般 一般處理'), '一般處理');
+    assert.deepEqual(branch.priceLookupLabels('巨蛋 一般處理'), ['巨蛋 一般 一般處理', '巨蛋一般 一般處理', '巨蛋 一般清洗']);
+    assert.deepEqual(branch.priceLookupLabels('巨蛋 一般清洗'), ['巨蛋 一般 一般處理', '巨蛋一般 一般處理', '巨蛋 一般處理']);
+    assert.equal(catalogPrice({
+        hotel: '巨蛋 一般處理',
+        item: '床墊',
+        customPrices: { '巨蛋 一般 一般處理_床墊': 27.6 },
+        sheetPrices: {},
+    }).price, 27.6);
+    assert.equal(catalogPrice({
+        hotel: '巨蛋 一般清洗',
+        item: '床墊',
+        customPrices: { '巨蛋 一般 一般處理_床墊': 27.6 },
+        sheetPrices: {},
+    }).price, 27.6);
     const template = [
         { baseName: '富野', deptName: '回洗', hotel: '富野 回洗', item: '富野巾' },
         { baseName: '富野汽旅', deptName: '回洗', hotel: '富野汽旅 回洗', item: '汽旅巾' },
