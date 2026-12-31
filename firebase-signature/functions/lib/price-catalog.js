@@ -1,6 +1,12 @@
 // Shared price lookup for the finance page, statements, and the signature function.
 // A blank cell or a failed read is "unknown", never $0. An explicit 0 stays 0.
+// Sheet is the source of truth: dated sheet rows, then undated sheet prices.
+// Firebase finance_effective_prices and custom_prices remain a transition fallback.
 import './flower-branch.js';
+import { customerNameVariants, itemNameVariants } from './price-aliases.js';
+
+// Set to false after 價格總表 holds every billed price. Tests may override per call.
+export const PRICE_FIREBASE_FALLBACK = true;
 
 export function parsePriceCell(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -78,7 +84,6 @@ function lookup(map, key) {
     return parsePriceCell(value && typeof value === 'object' ? value.baseline : value);
 }
 
-// 客衣部門的「統一折扣」是這一列的價錢，不是「統一價格」，也不看品名裡有沒有客衣。
 function guestLaundryLabels(hotel, deptName = '') {
     const name = String(hotel || '').trim();
     const dept = String(deptName || '').trim();
@@ -89,6 +94,10 @@ function guestLaundryLabels(hotel, deptName = '') {
     };
     if (dept.includes('客衣')) add(name.endsWith('客衣') ? name : `${name} ${dept}`.trim());
     if (/(?:^|\s)客衣$/.test(name)) add(name);
+    for (const variant of customerNameVariants(name)) {
+        if (dept.includes('客衣')) add(variant.endsWith('客衣') ? variant : `${variant} ${dept}`.trim());
+        if (/(?:^|\s)客衣$/.test(variant)) add(variant);
+    }
     return labels;
 }
 
@@ -106,7 +115,6 @@ function sheetPriceForDate(value, date) {
     return parsePriceCell(value.baseline);
 }
 
-// 試算表該飯店客衣部門有「統一折扣」時，回傳那個價錢。沒有這一列就回 null，沿用原本的單價順序。
 export function guestLaundryUniformPrice(record, sheetPrices) {
     const hotel = record && typeof record === 'object' ? record.hotel : record;
     const dept = record && typeof record === 'object' ? record.deptName : '';
@@ -121,59 +129,151 @@ export function guestLaundryUniformPrice(record, sheetPrices) {
     return null;
 }
 
-// Compare dated sheet contracts and dated manual changes by their start date.
-// Firebase wins a same-day tie; an older manual change cannot mask a new contract.
 function priceHotels(hotel) {
     const name = String(hotel || '').trim();
-    const labels = [name];
-    for (const extra of globalThis.FlowerBranch?.priceLookupLabels?.(name) || []) {
-        if (extra && !labels.includes(extra)) labels.push(extra);
-    }
-    // 結帳頁的 flower-branch 模組可能仍是舊快取。巨蛋一般處理的舊價目鍵在這裡再補一次。
+    const labels = [];
+    const add = value => {
+        const text = String(value || '').trim();
+        if (text && !labels.includes(text)) labels.push(text);
+    };
+    add(name);
+    for (const extra of globalThis.FlowerBranch?.priceLookupLabels?.(name) || []) add(extra);
     if (name === '巨蛋 一般處理' || name === '巨蛋一般 一般處理' || name === '巨蛋 一般 一般處理') {
-        for (const extra of ['巨蛋 一般 一般處理', '巨蛋一般 一般處理', '巨蛋 一般處理']) {
-            if (extra !== name && !labels.includes(extra)) labels.push(extra);
-        }
+        for (const extra of ['巨蛋 一般 一般處理', '巨蛋一般 一般處理', '巨蛋 一般處理']) add(extra);
+    }
+    for (const label of [...labels]) {
+        for (const variant of customerNameVariants(label)) add(variant);
     }
     return labels;
 }
 
-function effectiveRule(catalog, hotel, item, date) {
-    if (!normalizePriceDate(date)) return null;
-    let chosen = null;
-    for (const label of priceHotels(hotel)) {
-        const key = `${label}_${item}`;
-        const sheet = catalog?.sheetPrices?.[key];
-        const sheetRules = sheet && typeof sheet === 'object' && Array.isArray(sheet.history) ? sheet.history : [];
-        const match = [
-            ...sheetRules.map(rule => ({ ...rule, source: 'sheet-effective', priority: 0 })),
-            ...(catalog?.rules || []).filter(rule => rule?.key === key).map(rule => ({ ...rule, source: 'effective', priority: 1 })),
-        ].filter(rule => normalizePriceDate(rule.start) && rule.start <= date && parsePriceCell(rule.price) !== null)
-            .sort((a, b) => b.start.localeCompare(a.start) || b.priority - a.priority)[0] || null;
-        if (!match) continue;
-        if (!chosen || match.start > chosen.start || (match.start === chosen.start && match.priority > chosen.priority)) chosen = match;
-    }
-    return chosen;
+function fallbackEnabled(flag) {
+    return flag === undefined ? PRICE_FIREBASE_FALLBACK : !!flag;
 }
 
-// Effective-date history, then the Firebase catalog, then a parsed sheet cell.
-export function catalogPrice({ hotel, item, date = null, rules = [], customPrices = {}, sheetPrices = {} } = {}) {
-    const uniform = guestLaundryUniformPrice({ hotel, date }, sheetPrices);
-    if (uniform !== null) return { price: uniform, source: 'sheet-unified' };
-    const effective = effectiveRule({ rules, sheetPrices }, hotel, item, date);
-    if (effective) return { price: parsePriceCell(effective.price), source: effective.source };
+export function isLegacyPriceSource(source) {
+    return source === 'effective' || source === 'firebase' || source === 'firebase-unified';
+}
+
+function sheetDatedMatch(sheetPrices, hotel, item, date) {
+    if (!normalizePriceDate(date) || !sheetPrices) return null;
+    const items = itemNameVariants(item);
+    const labels = priceHotels(hotel);
+    const collect = itemNames => {
+        const hits = [];
+        for (const label of labels) {
+            for (const itemName of itemNames) {
+                const sheet = sheetPrices[`${label}_${itemName}`];
+                const history = sheet && typeof sheet === 'object' && Array.isArray(sheet.history) ? sheet.history : [];
+                const match = history
+                    .filter(rule => normalizePriceDate(rule?.start) && rule.start <= date && parsePriceCell(rule.price) !== null)
+                    .sort((a, b) => String(b.start).localeCompare(String(a.start)))[0];
+                if (match) hits.push({ price: parsePriceCell(match.price), start: match.start, itemName, label });
+            }
+        }
+        return hits;
+    };
+    const pick = hits => {
+        if (!hits.length) return null;
+        const prices = [...new Set(hits.map(hit => hit.price))];
+        if (prices.length > 1) return { ambiguous: true };
+        hits.sort((a, b) => String(b.start).localeCompare(String(a.start)));
+        return hits[0];
+    };
+    return pick(collect(items.slice(0, 1))) || pick(collect(items.slice(1)));
+}
+
+function undatedLookup(map, hotel, item) {
+    if (!map) return { price: null };
+    const items = itemNameVariants(item);
+    const labels = priceHotels(hotel);
+    const collect = itemNames => {
+        const hits = [];
+        for (const label of labels) {
+            for (const itemName of itemNames) {
+                const price = lookup(map, `${label}_${itemName}`);
+                if (price !== null) hits.push({ price, itemName, label });
+            }
+        }
+        return hits;
+    };
+    const pick = hits => {
+        if (!hits.length) return null;
+        const prices = [...new Set(hits.map(hit => hit.price))];
+        if (prices.length > 1) return { ambiguous: true, price: null };
+        return hits[0];
+    };
+    return pick(collect(items.slice(0, 1))) || pick(collect(items.slice(1))) || { price: null };
+}
+
+function firebaseDatedMatch(rules, hotel, item, date) {
+    if (!normalizePriceDate(date)) return null;
+    const items = itemNameVariants(item);
+    const labels = priceHotels(hotel);
+    const collect = itemNames => {
+        const hits = [];
+        for (const label of labels) {
+            for (const itemName of itemNames) {
+                const key = `${label}_${itemName}`;
+                const match = (rules || [])
+                    .filter(rule => rule?.key === key && normalizePriceDate(rule.start) && rule.start <= date && parsePriceCell(rule.price) !== null)
+                    .sort((a, b) => String(b.start).localeCompare(String(a.start)))[0];
+                if (match) hits.push({ price: parsePriceCell(match.price), start: match.start });
+            }
+        }
+        return hits;
+    };
+    const pick = hits => {
+        if (!hits.length) return null;
+        const prices = [...new Set(hits.map(hit => hit.price))];
+        if (prices.length > 1) return { ambiguous: true };
+        hits.sort((a, b) => String(b.start).localeCompare(String(a.start)));
+        return hits[0];
+    };
+    return pick(collect(items.slice(0, 1))) || pick(collect(items.slice(1)));
+}
+
+function unifiedFallback(hotel, item, sheetPrices, customPrices, firebaseFallback) {
     for (const label of priceHotels(hotel)) {
-        const exact = `${label}_${item}`;
-        const unified = `${label}_統一折扣`;
-        const custom = lookup(customPrices, exact);
-        if (custom !== null) return { price: custom, source: 'firebase' };
-        const sheet = lookup(sheetPrices, exact);
-        if (sheet !== null) return { price: sheet, source: 'sheet' };
-        const customUnified = lookup(customPrices, unified);
-        if (customUnified !== null) return { price: customUnified, source: 'firebase-unified' };
-        const sheetUnified = lookup(sheetPrices, unified);
+        const sheetUnified = lookup(sheetPrices, `${label}_統一折扣`);
         if (sheetUnified !== null) return { price: sheetUnified, source: 'sheet-unified' };
     }
+    if (!firebaseFallback) return null;
+    for (const label of priceHotels(hotel)) {
+        const customUnified = lookup(customPrices, `${label}_統一折扣`);
+        if (customUnified !== null) return { price: customUnified, source: 'firebase-unified' };
+    }
+    return null;
+}
+
+// Sheet dated, then undated sheet, then Firebase fallback.
+export function catalogPrice({
+    hotel, item, date = null, rules = [], customPrices = {}, sheetPrices = {},
+    firebaseFallback,
+} = {}) {
+    const allowFirebase = fallbackEnabled(firebaseFallback);
+    const uniform = guestLaundryUniformPrice({ hotel, date }, sheetPrices);
+    if (uniform !== null) return { price: uniform, source: 'sheet-unified' };
+
+    const sheetDated = sheetDatedMatch(sheetPrices, hotel, item, date);
+    if (sheetDated?.ambiguous) return { price: null, source: 'ambiguous' };
+    if (sheetDated) return { price: sheetDated.price, source: 'sheet-effective' };
+
+    const sheet = undatedLookup(sheetPrices, hotel, item);
+    if (sheet.ambiguous) return { price: null, source: 'ambiguous' };
+    if (sheet.price !== null) return { price: sheet.price, source: 'sheet' };
+
+    if (allowFirebase) {
+        const firebaseDated = firebaseDatedMatch(rules, hotel, item, date);
+        if (firebaseDated?.ambiguous) return { price: null, source: 'ambiguous' };
+        if (firebaseDated) return { price: firebaseDated.price, source: 'effective' };
+        const custom = undatedLookup(customPrices, hotel, item);
+        if (custom.ambiguous) return { price: null, source: 'ambiguous' };
+        if (custom.price !== null) return { price: custom.price, source: 'firebase' };
+    }
+
+    const unified = unifiedFallback(hotel, item, sheetPrices, customPrices, allowFirebase);
+    if (unified) return unified;
     return { price: null, source: 'missing' };
 }
 
@@ -183,27 +283,71 @@ function applyHoliday(price, percent) {
     return Math.round((price * (1 + rate / 100) + Number.EPSILON) * 10) / 10;
 }
 
-// null means the price was not found. Callers must not turn that into $0.
-export function unitPriceForRecord(record, catalog, holidayPercent = 0) {
-    const uniform = guestLaundryUniformPrice(record, catalog?.sheetPrices);
-    if (uniform !== null) return applyHoliday(uniform, holidayPercent);
-    const effective = effectiveRule(catalog, record?.hotel, record?.item, record?.date);
-    if (effective) return applyHoliday(parsePriceCell(effective.price), holidayPercent);
-    if (record?.manualPriceOverride) {
-        return parsePriceCell(record.currentPrice !== undefined ? record.currentPrice : record.savedPrice);
-    }
-    let original = null;
-    if (record?.savedPrice !== undefined && record.savedPrice !== null && record.savedPrice !== '') {
-        original = parsePriceCell(record.savedPrice);
-    }
-    if (original === null) {
-        original = catalogPrice({ ...catalog, rules: [], hotel: record?.hotel, item: record?.item, date: record?.date }).price;
-    }
-    if (original === null) return null;
-    return applyHoliday(original, holidayPercent);
+function catalogWithoutRecorded(record, catalog) {
+    return catalogPrice({
+        hotel: record?.hotel,
+        item: record?.item,
+        date: record?.date,
+        rules: catalog?.rules || catalog?.effectivePriceRules || [],
+        customPrices: catalog?.customPrices || {},
+        sheetPrices: catalog?.sheetPrices || {},
+        firebaseFallback: catalog?.firebaseFallback,
+    });
 }
 
-// A failed read passes an empty piece. That piece must not erase the last good copy.
+// Recorded slip prices stay in use when the sheet has no dated row for that day.
+// Dated sheet rows still override a saved or sign-off price, matching the old dated rule.
+export function resolveRecordPrice(record, catalog, holidayPercent = 0) {
+    const allowFirebase = fallbackEnabled(catalog?.firebaseFallback);
+    const uniform = guestLaundryUniformPrice(record, catalog?.sheetPrices);
+    if (uniform !== null) {
+        return { price: applyHoliday(uniform, holidayPercent), source: 'sheet-unified', legacy: false };
+    }
+    const sheetDated = sheetDatedMatch(catalog?.sheetPrices, record?.hotel, record?.item, record?.date);
+    if (sheetDated?.ambiguous) return { price: null, source: 'ambiguous', legacy: false };
+    if (sheetDated) {
+        return { price: applyHoliday(sheetDated.price, holidayPercent), source: 'sheet-effective', legacy: false };
+    }
+    const sheetUndated = undatedLookup(catalog?.sheetPrices, record?.hotel, record?.item);
+    if (sheetUndated.ambiguous) return { price: null, source: 'ambiguous', legacy: false };
+    if (allowFirebase && sheetUndated.price === null) {
+        const firebaseDated = firebaseDatedMatch(
+            catalog?.rules || catalog?.effectivePriceRules, record?.hotel, record?.item, record?.date,
+        );
+        if (firebaseDated?.ambiguous) return { price: null, source: 'ambiguous', legacy: false };
+        if (firebaseDated) {
+            return { price: applyHoliday(firebaseDated.price, holidayPercent), source: 'effective', legacy: true };
+        }
+    }
+    if (record?.manualPriceOverride) {
+        const price = parsePriceCell(record.currentPrice !== undefined ? record.currentPrice : record.savedPrice);
+        return { price, source: 'manual', legacy: false };
+    }
+    let original = null;
+    let source = 'missing';
+    if (record?.savedPrice !== undefined && record.savedPrice !== null && record.savedPrice !== '') {
+        original = parsePriceCell(record.savedPrice);
+        if (original !== null) source = 'saved';
+    }
+    if (original === null) {
+        if (sheetUndated.price !== null) {
+            original = sheetUndated.price;
+            source = 'sheet';
+        } else {
+            const found = catalogWithoutRecorded(record, { ...catalog, firebaseFallback: allowFirebase });
+            original = found.price;
+            source = found.source;
+        }
+    }
+    if (original === null) return { price: null, source, legacy: false };
+    return { price: applyHoliday(original, holidayPercent), source, legacy: isLegacyPriceSource(source) };
+}
+
+// null means the price was not found. Callers must not turn that into $0.
+export function unitPriceForRecord(record, catalog, holidayPercent = 0) {
+    return resolveRecordPrice(record, catalog, holidayPercent).price;
+}
+
 export function mergePriceCatalog(previous = {}, update = {}) {
     const next = {
         sheetPrices: previous.sheetPrices || {},
@@ -237,4 +381,3 @@ export async function attemptWithBackoff(task, { attempts = 3, delayMs = 400, on
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError || '讀取失敗'));
 }
-
