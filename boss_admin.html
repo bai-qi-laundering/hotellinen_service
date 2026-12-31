@@ -407,7 +407,7 @@
     </section>
     <script src="scoped-reads.js?v=20261129-funo-kisen"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261231-dome-merge"></script>
-    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261231-dome-merge"></script>
+    <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261231-dome-list"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
 <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
@@ -3193,6 +3193,7 @@
                         <td class="p-2 font-bold">${openDateEsc(row.batch.key)}${row.batch.department ? '｜' + openDateEsc(row.batch.department) : ''}
                             ${InventoryOpenDate.linkedTo(row.batch) ? `<div class="text-xs font-bold text-indigo-600">簽收跟著 ${openDateEsc(InventoryOpenDate.linkedTo(row.batch))}，日期照自己的收送日</div>` : ''}
                             <div class="text-xs font-normal text-gray-500">${row.hotels.length ? '盤點部門：' + row.hotels.map(openDateEsc).join('、') : '盤點批次'}</div>
+                            ${row.freeHotels?.length ? `<div class="text-xs font-normal text-emerald-700">不鎖日期（現場自己選）：${row.freeHotels.map(openDateEsc).join('、')}</div>` : ''}
                             ${row.entry?.needsReview ? `<div class="text-red-700 text-sm font-bold">⚠️ ${openDateEsc(row.entry.needsReview)}</div>` : ''}</td>
                         <td class="p-2 font-black ${row.entry?.openDate ? 'text-indigo-700' : 'text-red-600'}">${openDateEsc(row.entry?.openDate || '未設定（現場不能開單）')}</td>
                         <td class="p-2">${openDateEsc(row.entry?.latestSignedReceiptDate || '—')}</td>

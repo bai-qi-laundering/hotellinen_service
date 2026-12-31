@@ -364,10 +364,18 @@
     // 對不上的舊鍵（禾寓、富野汽旅、捷中正__特處這類沒有盤點部門的列）不列出，也不刪 Firestore。
     // 不以字首併客戶：鼎王與鼎王-七賢店、富野與富野汽旅是不同識別；富野汽旅要進富野只走既有的 batchFor。
     function describeOpenDateBatches(items, schedules, batches) {
-        const real = new Map();
+        const real = new Map(), free = new Map();
         for (const row of items || []) {
             const batch = batchFor(row.baseName, row.deptName, schedules);
-            if (!batch) continue;
+            if (!batch) {
+                // 不鎖日期的部門（巨蛋一般、花季制服）列在母飯店那一批底下，標示不鎖。
+                const parent = norm(key(row.baseName) || row.baseName);
+                if (parent && row.hotel) {
+                    if (!free.has(parent)) free.set(parent, new Set());
+                    free.get(parent).add(row.hotel);
+                }
+                continue;
+            }
             const id = norm(batch.id);
             if (!real.has(id)) real.set(id, { batch, hotels: new Set() });
             if (row.hotel) real.get(id).hotels.add(row.hotel);
@@ -378,6 +386,7 @@
                 batch: group.batch,
                 hotels: [...group.hotels].sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')),
                 entry: entryForBatch(batches, group.batch.id),
+                freeHotels: group.batch.department ? [] : [...(free.get(norm(group.batch.key)) || [])].sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')),
                 editable: true,
             });
         }
