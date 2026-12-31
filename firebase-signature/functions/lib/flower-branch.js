@@ -1,5 +1,5 @@
 /* 同一客戶同一部門的名稱正規化。瀏覽器以 script 載入，Cloud Functions 以 side-effect import。
- * 花季不把 C館改成 B館。承億健身房／休閒、日航休閒中心折回母飯店，不另立客戶。
+ * 花季不把 C館改成 B館。承億健身房／休閒、日航休閒中心、巨蛋一般折回母飯店，不另立客戶。
  * 舊單不在這裡改寫，只在讀取與新寫入時折成同一名稱。 */
 (function (root) {
     const clean = value => String(value || '').normalize('NFKC').replace(/\s+/g, '');
@@ -10,7 +10,10 @@
         { parent: '承億', bases: ['承億休閒'], dept: '休閒', display: '休閒', parentDept: true },
         { parent: '日航', bases: ['日航休閒中心', '日航休閒'], dept: '休閒中心', display: '休閒中心', parentDept: true },
         { parent: '日航', bases: ['日航休閒中心', '日航休閒'], dept: '特處', display: '休閒中心 特處', parentDept: false },
+        // 巨蛋一般是巨蛋的一個單位：簽收單、後台、對帳都算巨蛋「一般處理」。
+        { parent: '巨蛋', bases: ['巨蛋一般'], dept: '一般處理', display: '一般處理', parentDept: true },
     ];
+    const FOLDED_PARENTS = ['承億', '日航', '巨蛋'];
     function suffixOf(rest) {
         if (rest === '' || rest === '房務' || rest === '房務部') return '房務';
         if (rest === '回洗' || rest === '回洗部') return '回洗';
@@ -43,6 +46,7 @@
         const name = clean(hotel);
         if (name === '承億健身房' || name === '承億休閒') return '承億';
         if (name === '日航休閒中心' || name === '日航休閒') return '日航';
+        if (name === '巨蛋一般') return '巨蛋';
         return null;
     }
     function identity(hotel, dept) {
@@ -79,13 +83,13 @@
     function batchKey(hotel, dept) {
         const id = identity(hotel, dept || '');
         if (id && id.building) return '花季' + id.building + '館';
-        if (id && (id.hotelKeyword === '承億' || id.hotelKeyword === '日航')) return id.hotelKeyword;
+        if (id && FOLDED_PARENTS.includes(id.hotelKeyword)) return id.hotelKeyword;
         return bareParent(hotel);
     }
     function statementParent(hotel) {
         if (/^花季[AC]館/i.test(clean(hotel))) return '花季';
         const id = identity(hotel, '');
-        if (id && (id.hotelKeyword === '承億' || id.hotelKeyword === '日航')) return id.hotelKeyword;
+        if (id && FOLDED_PARENTS.includes(id.hotelKeyword)) return id.hotelKeyword;
         return bareParent(hotel);
     }
     function logisticsLookupKeywords(hotelKeyword) {
@@ -106,6 +110,7 @@
         if (name === '日航' || name === '日航休閒中心' || name === '日航休閒') {
             return ['日航', '日航休閒中心', '日航休閒', '日航 休閒中心'];
         }
+        if (name === '巨蛋' || name === '巨蛋一般') return ['巨蛋', '巨蛋一般', '巨蛋 一般處理'];
         return null;
     }
     function priceLookupLabels(hotel) {
@@ -114,6 +119,7 @@
         if (name === '承億 休閒') return ['承億 休閒 休閒', '承億休閒 休閒'];
         if (name === '日航 休閒中心') return ['日航 休閒中心 休閒中心', '日航休閒中心 休閒中心'];
         if (name === '日航 休閒中心 特處') return ['日航休閒中心 特處'];
+        if (name === '巨蛋 一般處理') return ['巨蛋一般 一般處理'];
         return [];
     }
     function spacedPrefix(openHotel, storedHotel) {
@@ -156,6 +162,10 @@
             add('日航休閒中心');
             add('日航休閒');
             add('日航 休閒中心');
+        }
+        if (id.hotelKeyword === '巨蛋' && clean(id.deptName) === '一般處理') {
+            add('巨蛋');
+            add('巨蛋一般');
         }
         return [...names];
     }
@@ -302,7 +312,7 @@
             const items = new Map(), sources = new Map();
             entries.sort((a, b) => {
                 const hotel = a.branch.hotelKeyword;
-                if (hotel === '花季' || hotel === '承億' || hotel === '日航') {
+                if (hotel === '花季' || FOLDED_PARENTS.includes(hotel)) {
                     const rank = canonicalRank(b) - canonicalRank(a);
                     if (rank) return rank;
                 } else {
@@ -320,7 +330,7 @@
                     const unsignedFuyano = entry.branch.hotelKeyword === '富野' && sources.get(key) && !(entry.data.clientSig || entry.data.driverSig);
                     if (existing && entries.length > 1 && !unsignedFuyano && billedQty(existing) !== billedQty(item)) {
                         const hotel = entry.branch.hotelKeyword;
-                        if (hotel === '花季' || hotel === '承億' || hotel === '日航') {
+                        if (hotel === '花季' || FOLDED_PARENTS.includes(hotel)) {
                             quantityWarnings.push({
                                 date: String(entry.data.date || ''),
                                 building: entry.branch.building || '',

@@ -388,7 +388,8 @@ test('預設結帳日只在沒有設定時使用；財務頁的設定優先，�
     assert.equal(settlementGroup('花季A館', {}), '25th');
     assert.equal(settlementGroup('日航休閒中心', {}), 'month');
     assert.equal(settlementGroup('承億藝術', {}), '');
-    assert.equal(settlementGroup('巨蛋一般', {}), '');
+    // 巨蛋一般併進巨蛋，結帳日跟巨蛋。
+    assert.equal(settlementGroup('巨蛋一般', {}), settlementGroup('巨蛋', {}));
     assert.equal(closingPeriod('雅樂十刻', '2026-10-31', { 雅樂十刻: '25th' }), null);
     assert.deepEqual(closingPeriod('雅樂十刻', '2026-10-25', { 雅樂十刻: '25th' }), { startDate: '2026-09-26', endDate: '2026-10-25' });
     assert.equal(closingPeriod('鴨點棧華夏', '2026-11-01', {}), null);

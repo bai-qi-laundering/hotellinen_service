@@ -241,7 +241,6 @@ test('承億健身房、承億休閒 and 日航休閒中心 share the parent hot
         ['承億', '藝術'],
         ['日航', '特處'],
         ['日航', '房務'],
-        ['巨蛋一般', '一般處理'],
         ['巨蛋', '一般 一般處理'],
     ]) assert.equal(branch.identity(hotel, dept), null, `${hotel} / ${dept}`);
     assert.equal(branch.inventoryHotel('承億健身房 健身房'), '承億 健身房');
@@ -265,7 +264,10 @@ test('承億健身房、承億休閒 and 日航休閒中心 share the parent hot
     assert.ok(branch.logisticsLookupKeywords('承億').includes('承億健身房'));
     assert.ok(branch.logisticsLookupKeywords('承億').includes('承億休閒'));
     assert.ok(branch.logisticsLookupKeywords('日航').includes('日航休閒中心'));
-    assert.equal(branch.logisticsLookupKeywords('巨蛋'), null);
+    assert.ok(branch.logisticsLookupKeywords('巨蛋').includes('巨蛋一般'));
+    assert.deepEqual(branch.identity('巨蛋一般', '一般處理'), { hotelKeyword: '巨蛋', deptName: '一般處理', building: '' });
+    assert.equal(branch.statementParent('巨蛋一般'), '巨蛋');
+    assert.equal(statementCustomerKey('巨蛋一般', '巨蛋一般 一般處理', '一般處理'), '巨蛋');
     const date = '2026-11-28';
     const inventory = branch.chooseReceiptId(date, '承億健身房', '健身房', []);
     const sign = branch.chooseReceiptId(date, '承億', '健身房 健身房', []);
@@ -408,7 +410,8 @@ test('富野 and 富野汽旅 stay distinct, while known aliases still fold', ()
     assert.equal(branch.hotelOwns('驛館', '驛館餐廳', ''), false);
     assert.equal(branch.hotelOwns('驛館', '驛館', '餐廳'), true);
     assert.equal(statementCustomerKey('驛館', '驛館 餐廳', '餐廳'), '驛館-餐廳');
-    assert.equal(branch.hotelOwns('巨蛋', '巨蛋一般', '回洗'), false);
+    assert.equal(branch.hotelOwns('巨蛋', '巨蛋一般', '一般處理'), true);
+    assert.equal(branch.departmentUnder('巨蛋', '巨蛋一般 一般處理'), '一般處理');
     const template = [
         { baseName: '富野', deptName: '回洗', hotel: '富野 回洗', item: '富野巾' },
         { baseName: '富野汽旅', deptName: '回洗', hotel: '富野汽旅 回洗', item: '汽旅巾' },
@@ -424,7 +427,7 @@ test('富野 and 富野汽旅 stay distinct, while known aliases still fold', ()
 });
 
 test('a shorter fallback hotel does not own a longer hotel except known folds', () => {
-    const allowed = new Set(['花季|花季A館', '花季|花季C館', '承億|承億休閒', '承億|承億健身房', '日航|日航休閒中心']);
+    const allowed = new Set(['花季|花季A館', '花季|花季C館', '承億|承億休閒', '承億|承億健身房', '日航|日航休閒中心', '巨蛋|巨蛋一般']);
     const hotels = FALLBACK_HOTELS.map(name => String(name).normalize('NFKC'));
     const pairs = [];
     for (const short of hotels) {

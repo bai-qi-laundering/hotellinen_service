@@ -27,13 +27,15 @@
     }
     // H2O、花季（含 A/C 館）的制服不受簽收批次鎖。
     // 沒有固定收送的飯店：開單日期不受限，現場自己選。
-    // 巨蛋一般是獨立部門、不跟簽單規則，現場自己選日期，也不影響巨蛋。
+    // 巨蛋一般（巨蛋的一般處理）不跟簽單規則，現場自己選日期，也不影響巨蛋。
     const FREE_DATE_HOTELS = ['雅樂十刻', '雅樂廚苑', '巨蛋一般'];
     // 自成一批的部門，但飯店本身被簽收時也一起開下一批（日期照部門自己的收送日）。
     const LINKED_DEPARTMENTS = { 好六: ['特處'], 花季: ['特處'], H2O: ['特處'], 驛館: ['特處'], 捷中正: ['特處'] };
     function usesReceiptLock(base, department) {
         const b = norm(key(base) || base);
-        if (FREE_DATE_HOTELS.includes(b)) return false;
+        if (FREE_DATE_HOTELS.includes(b) || FREE_DATE_HOTELS.includes(norm(base))) return false;
+        // 巨蛋一般併進巨蛋後寫成「巨蛋 一般處理」，仍不跟簽單規則。
+        if (b === '巨蛋' && dept(department) === '一般處理') return false;
         return !(/^制服部?$/.test(dept(department)) && (b === 'H2O' || /^花季(?:[AC]館)?$/.test(b)));
     }
     // 物流單的 hotelKeyword／deptName 換回盤點用的實體飯店與部門。
