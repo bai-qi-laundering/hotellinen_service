@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createInvoiceEngine } from './firebase-signature/functions/lib/auto-close.js';
 import {
     parsePriceCell, sheetPricesFromRows, datedPrice, catalogPrice, unitPriceForRecord,
-    mergePriceCatalog, attemptWithBackoff,
+    mergePriceCatalog, attemptWithBackoff, resolveRecordPrice,
 } from './firebase-signature/functions/lib/price-catalog.js';
 
 test('currency text parses, and a blank cell is unknown rather than zero', () => {
@@ -64,7 +64,7 @@ test('a blank sheet cell falls back to the Firebase catalog instead of billing z
     }).price, 24.2);
     assert.equal(catalogPrice({
         hotel: 'H2O 房務', item: '足巾', date: '2026-08-01', rules, customPrices, sheetPrices,
-    }).price, 3.8);
+    }).price, 24.2);
     assert.equal(catalogPrice({
         hotel: '沒有', item: '床單', date: '2026-10-01', rules, customPrices, sheetPrices,
     }).price, null);
@@ -148,14 +148,95 @@ test('dated sheet contracts override saved prices on the first day, not before',
  assert.equal(price('2027-01-01'),10);
  assert.equal(price('2025-12-31'),6);
 });
-test('newest dated manual or sheet rule wins; Firebase wins same-day ties', () => {
+test('dated sheet rows win over Firebase manual changes, including same-day ties', () => {
  const catalog={sheetPrices:sheetPricesFromRows(contractRows),rules:[{key:'A飯店 房務_浴巾',start:'2026-10-01',price:7.5}]};
  const get = date => catalogPrice({...catalog,hotel:'A飯店 房務',item:'浴巾',date}).price;
- assert.equal(get('2026-10-31'),7.5);
+ assert.equal(get('2026-10-31'),8);
  assert.equal(get('2026-11-01'),9);
  catalog.rules.push({key:'A飯店 房務_浴巾',start:'2026-11-01',price:9.5});
- assert.equal(get('2026-11-01'),9.5);
+ assert.equal(get('2026-11-01'),9);
  assert.equal(get('2027-01-01'),10);
+});
+
+test('sheet-first resolver prefers dated sheet, then undated sheet, then Firebase fallback', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '單價', '生效日'],
+        ['頭等艙', '房務', '床單', 12, ''],
+        ['頭等艙', '房務', '床單', 13, '2026-11-01'],
+        ['頭等艙', '房務', '枕套', '', ''],
+    ]);
+    const customPrices = { '頭等艙 房務_床單': 9, '頭等艙 房務_枕套': 4, '頭等艙 房務_浴巾': 7 };
+    const rules = [{ key: '頭等艙 房務_浴巾', start: '2026-10-01', price: 8 }];
+    assert.deepEqual(
+        catalogPrice({ hotel: '頭等艙 房務', item: '床單', date: '2026-10-15', rules, customPrices, sheetPrices }),
+        { price: 12, source: 'sheet' },
+    );
+    assert.deepEqual(
+        catalogPrice({ hotel: '頭等艙 房務', item: '床單', date: '2026-11-02', rules, customPrices, sheetPrices }),
+        { price: 13, source: 'sheet-effective' },
+    );
+    assert.deepEqual(
+        catalogPrice({ hotel: '頭等艙 房務', item: '枕套', date: '2026-11-02', rules, customPrices, sheetPrices }),
+        { price: 4, source: 'firebase' },
+    );
+    assert.deepEqual(
+        catalogPrice({ hotel: '頭等艙 房務', item: '浴巾', date: '2026-10-15', rules, customPrices, sheetPrices }),
+        { price: 8, source: 'effective' },
+    );
+    assert.equal(catalogPrice({
+        hotel: '頭等艙 房務', item: '枕套', date: '2026-11-02', rules, customPrices, sheetPrices, firebaseFallback: false,
+    }).price, null);
+});
+
+test('customer and item aliases match sheet variants only when unambiguous', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格'],
+        ['高盧', '房務', '足布', 6],
+        ['禾鰭', '餐廳', '中毛', 5],
+        ['鴨點棧裕誠', '房務', '羽被', 40],
+        ['H2O', '房務', '方巾', 3],
+        ['H2O', '房務', '小方巾', 4],
+    ]);
+    assert.equal(catalogPrice({ hotel: '高廬 房務', item: '足巾', sheetPrices }).price, 6);
+    assert.equal(catalogPrice({ hotel: '禾鮨 餐廳', item: '中毛巾', sheetPrices }).price, 5);
+    assert.equal(catalogPrice({ hotel: '鴨點棧明誠 房務', item: '羽毛被', sheetPrices }).price, 40);
+    assert.equal(catalogPrice({ hotel: '禾鮮 餐廳', item: '中毛巾', sheetPrices }).price, null);
+    assert.equal(catalogPrice({ hotel: 'H2O 房務', item: '方巾', sheetPrices }).price, 3);
+    assert.equal(catalogPrice({ hotel: 'H2O 房務', item: '小方巾', sheetPrices }).price, 4);
+    const onlyAlias = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格'],
+        ['H2O', '房務', '方巾', 3],
+        ['H2O', '房務', '小方巾', 4],
+    ]);
+    assert.equal(catalogPrice({ hotel: 'H2O 房務', item: '大方巾', sheetPrices: onlyAlias }).price, null);
+    const conflict = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格'],
+        ['H2O', '房務', '方巾', 3],
+        ['H2O', '房務', '小方巾', 4],
+    ]);
+    assert.equal(catalogPrice({ hotel: 'H2O 房務', item: '毛巾', sheetPrices: conflict }).price, null);
+    assert.equal(catalogPrice({
+        hotel: '高廬 房務', item: '床單',
+        sheetPrices: { '高盧 房務_床單': 6, '高廬 房務_床單': 7 },
+    }).price, null);
+});
+
+test('legacy Firebase fallback is marked, and 客衣統一折扣 still wins', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格'],
+        ['然一', '客衣', '統一折扣', 0.8],
+        ['頭等艙', '房務', '床單', ''],
+    ]);
+    const catalog = { sheetPrices, customPrices: { '頭等艙 房務_床單': 11.5 }, rules: [] };
+    const legacy = resolveRecordPrice(
+        { hotel: '頭等艙 房務', item: '床單', date: '2026-10-02' }, catalog, 0,
+    );
+    assert.equal(legacy.price, 11.5);
+    assert.equal(legacy.legacy, true);
+    assert.equal(unitPriceForRecord(
+        { hotel: '然一 客衣', deptName: '客衣', item: '襯衫', date: '2026-11-12', savedPrice: 9, manualPriceOverride: true, currentPrice: 9 },
+        { ...catalog, customPrices: { '然一 客衣_襯衫': 3 } }, 0,
+    ), 0.8);
 });
 test('invalid dates and contradictory duplicate contract rows fail instead of using a wrong price',()=>{
  assert.throws(()=>sheetPricesFromRows([...contractRows,['A飯店','房務','浴巾',11,'2026-02-30']]),/生效日/);

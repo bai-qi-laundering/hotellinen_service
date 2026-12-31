@@ -21,6 +21,7 @@ body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont
 .subtotal-row { background-color: #f8f9fa; border-bottom: 3px solid #dee2e6; }
 .total-row { background-color: #eff6ff; }
 .price-display { font-weight: bold; color: #1e3a8a; }
+.legacy-price-tag { display:inline-block; margin-top:2px; padding:0 4px; border-radius:4px; background:#fef3c7; color:#92400e; font-size:10px; font-weight:800; line-height:1.4; }
 /* 結帳核對警示：單價為零、空白或與同部門同品項單價不一致時整列反紅；不比對價目表。 */
 .bank-table tr.main-row.price-warning td,
 .bank-table tr.main-row.price-warning:hover td { background-color:#fee2e2 !important; color:#991b1b !important; border-bottom:1px solid #fca5a5 !important; }
@@ -278,6 +279,16 @@ body { background: white; padding: 0; margin: 0; }
  <p id="pricingRulesStatus" class="text-sm font-bold text-emerald-700 mt-3" aria-live="polite"></p>
 </details>
 
+<details id="priceMigrationPanel" class="bg-white border border-amber-200 rounded-2xl shadow-sm p-5 mb-7 no-print">
+ <summary class="cursor-pointer select-none font-black text-amber-900 text-xl py-1">價格總表遷移預覽 <span class="text-sm font-medium text-gray-500">（只產生差異報告，不會寫入）</span></summary>
+ <p class="text-sm text-gray-600 mt-3">用目前已讀取的價格總表、custom_prices、finance_effective_prices 產生預覽。寫入請在有服務帳戶的電腦執行遷移腳本，且須老闆確認後才加 --apply。</p>
+ <div class="flex flex-wrap gap-2 mt-3">
+  <button type="button" onclick="previewPriceMigration()" class="px-4 py-2 bg-amber-800 text-white rounded-lg font-bold">產生遷移預覽</button>
+  <button type="button" onclick="downloadPriceMigrationReport()" class="px-4 py-2 bg-white border rounded-lg font-bold text-amber-900">下載 CSV／JSON</button>
+ </div>
+ <pre id="priceMigrationSummary" class="mt-3 text-sm whitespace-pre-wrap bg-amber-50 border border-amber-100 rounded-lg p-3 text-amber-950"></pre>
+</details>
+
 <!-- ==================== 【系統 1：財務對帳單】 ==================== -->
 <div id="sysFinance" class="block">
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 mb-10">
@@ -285,7 +296,7 @@ body { background: white; padding: 0; margin: 0; }
             <div class="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div class="flex flex-col gap-1 min-w-0">
                 <h3 class="font-black text-gray-800 text-xl flex items-center gap-2">💰 內部核對與對帳單產出</h3>
-                <span class="text-xs text-blue-600 font-bold">💡 直接修改某日單價，該日及往後沿用新價格，直到下次調價；以前的單價不變。修改後請按「批次儲存」，再重新「產生客戶對帳單」，送件中心的 Excel／PDF 才會更新。產單時會確認最新實收數量與品項名稱。</span>
+                <span class="text-xs text-blue-600 font-bold">💡 直接修改某日單價，該日及往後沿用新價格，直到下次調價；以前的單價不變。修改後請按「批次儲存」，再重新「產生客戶對帳單」，送件中心的 Excel／PDF 才會更新。產單時會確認最新實收數量與品項名稱。目前批次儲存仍寫入 Firebase finance_effective_prices，尚未寫回價格總表；這類價錢在結帳頁會標「舊價目」，直到遷移進試算表。</span>
             </div>
             <div class="flex flex-wrap gap-3 xl:justify-end">
                 <button onclick="loadFinanceData()" id="loadBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow transition-colors disabled:opacity-50">
@@ -517,11 +528,12 @@ import { initializeFirestore, memoryLocalCache, collection, getDocs, getDocsFrom
 import { normalizeItemName, applyFinanceItemNames, legacyDatePrefixes, billingReceiptItems, financeItemSnapshot, orderStatementSnapshot, receiptItemRanks, splitDepartmentLabel } from './logistics-items.js?v=20261129-funo-kisen';
 import { renderStatementHtml, buildStatementWorkbook, statementFileBase, snapshotFromParts } from './statement-case.js?v=20261230-month-dedupe';
 import { sumCustomerReceivables, sumGroupFigures } from './firebase-signature/functions/lib/receivable.js?v=20261031-receivable';
-import { attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parsePriceCell, sheetPricesFromRows, unitPriceForRecord } from './firebase-signature/functions/lib/price-catalog.js?v=20261231-dome-price';
+import { attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parsePriceCell, sheetPricesFromRows, unitPriceForRecord, resolveRecordPrice } from './firebase-signature/functions/lib/price-catalog.js?v=20261231-sheet-first';
+import { planPriceMigration, migrationSummaryZh, migrationCsv } from './firebase-signature/functions/lib/price-migration.js?v=20261231-sheet-first';
 import { createFirestoreRepository } from './statement-store.js?v=20261230-month-dedupe';
 import { sheetProfileFor, statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261230-combine-email';
 import { membersOfStatementTarget, statementSelectionGroups } from './firebase-signature/functions/lib/statement-groups.js?v=20261230-combine-email';
-import { settlementGroup } from './firebase-signature/functions/lib/auto-close.js?v=20261212-editable';
+import { settlementGroup } from './firebase-signature/functions/lib/auto-close.js?v=20261231-sheet-first';
 import { attributeDriver, isDriverPerformanceExcluded, parseRouteSheet, parseScheduleSheet, planDriverWritebacks, commitDriverWritebacks } from './driver-attribution.js?v=20261113-unsigned-lock';
 
 const firebaseConfig = {
@@ -578,6 +590,7 @@ let rawLogisticsData = [];
 let currentBossData = []; 
 let uniqueCompanies = new Set();
 let sheetPrices = {};
+let lastSheetRows = [];
 let sheetClients = {};
 let currentDriverStats = {};
 let currentUnassignedStats = {};
@@ -719,6 +732,10 @@ function priceCatalog() {
 function reportRecordPrice(r) {
   const holiday = activeHolidayRule(r.parentCompany, r.date);
   return unitPriceForRecord(r, priceCatalog(), holiday ? holiday.percent : 0);
+}
+function reportRecordPriceInfo(r) {
+  const holiday = activeHolidayRule(r.parentCompany, r.date);
+  return resolveRecordPrice(r, priceCatalog(), holiday ? holiday.percent : 0);
 }
 async function ensurePricingRules(force=false) {
   if (pricingRulesReady && !force) return;
@@ -1432,6 +1449,7 @@ let financeMasterPending = null;
 const cachedFinanceMaster = readLocalJson(LOCAL_CACHE_KEYS.financeMaster);
 if (cachedFinanceMaster) {
     if (cachedFinanceMaster.sheetPrices) sheetPrices = cachedFinanceMaster.sheetPrices;
+    if (Array.isArray(cachedFinanceMaster.sheetRows) && cachedFinanceMaster.sheetRows.length) lastSheetRows = cachedFinanceMaster.sheetRows;
     if (cachedFinanceMaster.sheetClients) sheetClients = cachedFinanceMaster.sheetClients;
     if (cachedFinanceMaster.customPrices && Object.keys(cachedFinanceMaster.customPrices).length) customPrices = cachedFinanceMaster.customPrices;
     if (Array.isArray(cachedFinanceMaster.effectivePriceRules) && cachedFinanceMaster.effectivePriceRules.length) effectivePriceRules = cachedFinanceMaster.effectivePriceRules;
@@ -1452,7 +1470,7 @@ function persistPriceCatalog() {
     customPrices = merged.customPrices;
     effectivePriceRules = merged.effectivePriceRules;
     sheetClients = merged.sheetClients;
-    writeLocalJson(LOCAL_CACHE_KEYS.financeMaster, { at: Date.now(), ...merged });
+    writeLocalJson(LOCAL_CACHE_KEYS.financeMaster, { at: Date.now(), ...merged, sheetRows: lastSheetRows });
 }
 function setPriceAlert(text, showRetry=false, degraded=false) {
     priceCatalogDegraded = degraded;
@@ -1533,6 +1551,7 @@ if (sheetResult.status === 'fulfilled') {
         console.warn('客戶資料解析失敗，路線與排班已更新', err);
     }
     try {
+        if (Array.isArray(json.prices) && json.prices.length) lastSheetRows = json.prices;
         const parsed = sheetPricesFromRows(json.prices);
         if (parsed && Object.keys(parsed).length) sheetPrices = parsed;
     } catch (err) {
@@ -1570,6 +1589,44 @@ if (problems.length && priceCatalogReady()) {
 function getPrice(hotelName, item, date=null) {
     return catalogPrice({ hotel: hotelName, item, date, rules: effectivePriceRules, customPrices, sheetPrices }).price;
 }
+let lastPriceMigrationPlan = null;
+async function previewPriceMigration() {
+    const box = document.getElementById('priceMigrationSummary');
+    box.textContent = '正在讀取價格總表與 Firebase 價目…';
+    await Promise.all([
+        syncMasterDataFromSheet().catch(err => console.warn('遷移預覽讀取價目表失敗', err)),
+        ensureEffectivePrices(true),
+    ]);
+    if (!lastSheetRows.length) {
+        box.textContent = '尚未讀到價格總表原始列。請先按「載入/更新明細」或等待價目表同步完成。';
+        return;
+    }
+    lastPriceMigrationPlan = planPriceMigration({
+        sheetRows: lastSheetRows,
+        customPrices,
+        effectiveRules: effectivePriceRules,
+    });
+    const missingEffective = !effectivePriceRules.length
+        ? '\n注意：這次沒有讀到 finance_effective_prices。若畫面上有生效價格讀取失敗，請先重試再預覽。'
+        : '';
+    box.textContent = migrationSummaryZh(lastPriceMigrationPlan) + missingEffective;
+}
+async function downloadPriceMigrationReport() {
+    if (!lastPriceMigrationPlan) await previewPriceMigration();
+    if (!lastPriceMigrationPlan) return;
+    const download = (name, text, type) => {
+        const blob = new Blob([text], { type });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = name;
+        link.click();
+        URL.revokeObjectURL(link.href);
+    };
+    download('price-migrate-report.json', JSON.stringify(lastPriceMigrationPlan, null, 2), 'application/json');
+    download('price-migrate-report.csv', migrationCsv(lastPriceMigrationPlan), 'text/csv');
+}
+globalThis.previewPriceMigration = previewPriceMigration;
+globalThis.downloadPriceMigrationReport = downloadPriceMigrationReport;
 
 function showFlowerQuantityWarnings() {
     const banner = document.getElementById('flowerQtyBanner');
@@ -1874,9 +1931,12 @@ async function loadFinanceData() {
             const shipmentCounts = shipmentCountsByDate(records);
             let lastDate = ""; let deptSubtotal = 0;
             records.forEach(r => {
-                let price = reportRecordPrice(r);
+                let priceInfo = reportRecordPriceInfo(r);
+                let price = priceInfo.price;
                 let priceVal = price === null ? "" : price;
                 r.currentPrice = priceVal;
+                r.priceSource = priceInfo.source;
+                r.legacyPrice = !!priceInfo.legacy;
                 r.autoHolidayRule = activeHolidayRule(r.parentCompany,r.date); 
 
                 let safeDocId = String(r.docId || "").replace(/'/g, "\\'");
@@ -1886,7 +1946,7 @@ async function loadFinanceData() {
 
                 let itemDisplay = `<input type="text" value="${safeItem}" class="item-input w-full text-left py-1 px-2 rounded bg-white border border-gray-300 focus:border-blue-500 outline-none font-bold text-gray-800 transition" onchange="markItemChanged('${safeDocId}', ${r.receiptOrder}, '${safeHotel}', this.value, this)">`;
 
-                let priceDisplay = `<input type="number" step="0.1" value="${priceVal}" placeholder="單價" class="price-input w-20 text-center py-1 rounded bg-white border border-gray-300 focus:border-blue-500 outline-none font-bold text-blue-800 transition" onchange="markPriceChanged('${safeDocId}', ${r.receiptOrder}, '${safeHotel}', this.value, this)">`;
+                let priceDisplay = `<input type="number" step="0.1" value="${priceVal}" placeholder="單價" class="price-input w-20 text-center py-1 rounded bg-white border border-gray-300 focus:border-blue-500 outline-none font-bold text-blue-800 transition" onchange="markPriceChanged('${safeDocId}', ${r.receiptOrder}, '${safeHotel}', this.value, this)">${r.legacyPrice ? '<div class="legacy-price-tag" title="這筆價錢還在 Firebase，尚未寫入價格總表">舊價目</div>' : ''}`;
                 
                 let subtotalDisplay = "";
                 if (price === null || price === "") {
@@ -1928,7 +1988,9 @@ async function loadFinanceData() {
         tbody.innerHTML = html;
         refreshFinancePriceWarnings();
         const missingPrices = rawLogisticsData.filter(r => reportRecordPrice(r) === null).length;
+        const legacyPrices = rawLogisticsData.filter(r => r.legacyPrice).length;
         if (missingPrices) setPriceAlert(`有 ${missingPrices} 筆單價尚未取得。這些列沒有用 0 元計算，請按「重試讀取價格」。`, true, true);
+        else if (legacyPrices) setPriceAlert(`有 ${legacyPrices} 筆仍用 Firebase 舊價目，價格總表還沒有這些價錢。`, false, false);
     } catch (e) {
         tbody.innerHTML = `<tr><td colspan="5" class="text-red-500 font-bold text-center py-10">${firestoreErrorText(e)}</td></tr>`;
     } finally {
