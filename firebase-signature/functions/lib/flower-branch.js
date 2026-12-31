@@ -119,7 +119,10 @@
         if (name === '承億 休閒') return ['承億 休閒 休閒', '承億休閒 休閒'];
         if (name === '日航 休閒中心') return ['日航 休閒中心 休閒中心', '日航休閒中心 休閒中心'];
         if (name === '日航 休閒中心 特處') return ['日航休閒中心 特處'];
-        if (name === '巨蛋 一般處理') return ['巨蛋一般 一般處理'];
+        // 舊價目鍵是「巨蛋 一般 一般處理」。
+        if (name === '巨蛋 一般處理' || name === '巨蛋一般 一般處理' || name === '巨蛋 一般 一般處理') {
+            return ['巨蛋 一般 一般處理', '巨蛋一般 一般處理', '巨蛋 一般處理'].filter(label => label !== name);
+        }
         return [];
     }
     function spacedPrefix(openHotel, storedHotel) {
