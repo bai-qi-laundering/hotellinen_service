@@ -140,6 +140,38 @@ export function washInventoryDocIds(record) {
     return [...new Set(inventoryLineIds(record))];
 }
 
+export function applyFoldGroupWriteback({ washes, inventoryById = new Map(), ...foldPayload } = {}) {
+    if (!washes?.length) throw new Error('找不到這張洗滌單');
+    let map = new Map(inventoryById);
+    const washPatches = [];
+    const touched = new Set();
+    for (const wash of washes) {
+        const result = applyFoldWriteback({ wash, inventoryById: map, ...foldPayload });
+        if (result.alreadyDone) continue;
+        washPatches.push({ id: wash.id, washPatch: result.washPatch });
+        for (const write of result.inventoryWrites) {
+            if (write?.data) map.set(write.id, write.data);
+            touched.add(write.id);
+        }
+    }
+    if (!washPatches.length) {
+        return { alreadyDone: true, washPatches: [], inventoryWrites: [] };
+    }
+    return {
+        alreadyDone: false,
+        washPatches,
+        inventoryWrites: [...touched].map(id => ({ id, data: map.get(id) })).filter(write => write.data),
+    };
+}
+
+export function washGroupInventoryDocIds(washes, foldDate) {
+    const ids = new Set();
+    for (const wash of washes || []) {
+        for (const id of washInventoryDocIds({ ...wash, foldDate: foldDate || wash.foldDate })) ids.add(id);
+    }
+    return [...ids];
+}
+
 export function subtractWashInventoryRecord(existing, { sourceId, qty, item, date, hotel } = {}) {
     const id = inventoryDocId(date, hotel, item);
     if (!existing) {

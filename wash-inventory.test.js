@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inventoryDocId } from './special-inventory.js';
 import {
-    applyFoldWriteback, buildWashInventoryWrites, mergeWashInventoryRecord,
+    applyFoldGroupWriteback, applyFoldWriteback, buildWashInventoryWrites, mergeWashInventoryRecord,
 } from './wash-inventory.js';
 import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js';
 
@@ -131,6 +131,50 @@ test('legacy restore can write back with the old single fold signature', () => {
     assert.equal(result.washPatch.foldSignature, 'old-sig');
     assert.equal(result.washPatch.foldOperatorSignature, 'old-sig');
     assert.equal(result.washPatch.foldShipperSignature, '');
+});
+
+test('group fold writes every wash id once and stays idempotent', () => {
+    const washes = [
+        { ...wash, id: 'wash-a', items: [{ item: '羽毛被', qty: 4 }] },
+        { ...wash, id: 'wash-b', items: [{ item: '羽毛被', qty: 2 }, { item: '枕頭', qty: 3 }] },
+    ];
+    const payload = {
+        foldOperatorSignature: 'op-sig',
+        foldOperatorSignedAt: '2027-01-01T16:00:00+08:00',
+        foldShipperSignature: 'ship-sig',
+        foldShipperSignedAt: '2027-01-01T16:01:00+08:00',
+        foldDate: '2027-01-01',
+    };
+    const first = applyFoldGroupWriteback({
+        washes,
+        inventoryById: new Map([[inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'), { count: '1', washSourceIds: ['older'] }]]),
+        ...payload,
+    });
+    assert.equal(first.alreadyDone, false);
+    assert.deepEqual(first.washPatches.map(row => row.id), ['wash-a', 'wash-b']);
+    assert.equal(first.washPatches.every(row => row.washPatch.status === WASH_STATUS_FOLDED), true);
+    assert.equal(first.washPatches.every(row => row.washPatch.foldOperatorSignature === 'op-sig' && row.washPatch.foldShipperSignature === 'ship-sig'), true);
+    const duvet = first.inventoryWrites.find(write => write.id === inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'));
+    const pillow = first.inventoryWrites.find(write => write.id === inventoryDocId('2027-01-01', '驛館 房務', '枕頭'));
+    assert.equal(duvet.data.count, '7');
+    assert.deepEqual(duvet.data.washSourceIds, ['older', 'wash-a', 'wash-b']);
+    assert.equal(pillow.data.count, '3');
+    const after = new Map([[inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'), duvet.data], [inventoryDocId('2027-01-01', '驛館 房務', '枕頭'), pillow.data]]);
+    const second = applyFoldGroupWriteback({
+        washes: washes.map(row => ({ ...row, status: WASH_STATUS_FOLDED })),
+        inventoryById: after,
+        ...payload,
+    });
+    assert.equal(second.alreadyDone, true);
+    assert.deepEqual(second.inventoryWrites, []);
+    const retryPending = applyFoldGroupWriteback({
+        washes,
+        inventoryById: after,
+        ...payload,
+    });
+    const retryDuvet = retryPending.inventoryWrites.find(write => write.id === inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'));
+    assert.equal(retryDuvet.data.count, '7');
+    assert.deepEqual(retryDuvet.data.washSourceIds, ['older', 'wash-a', 'wash-b']);
 });
 
 test('a voided wash card cannot be folded', () => {
