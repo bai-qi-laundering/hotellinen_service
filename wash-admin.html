@@ -268,16 +268,16 @@
             host.innerHTML = rows.map(record => {
                 const actions = [];
                 if (record.status === WASH_STATUS_PENDING) {
-                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black">修改</button>`);
-                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black">作廢</button>`);
+                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black whitespace-nowrap">修改</button>`);
+                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black whitespace-nowrap">作廢</button>`);
                 } else if (record.status === WASH_STATUS_FOLDED) {
-                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black">修改</button>`);
-                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-amber-500 text-white font-black">退回待折疊</button>`);
-                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black">作廢</button>`);
+                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black whitespace-nowrap">修改</button>`);
+                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="flex-1 py-3 px-2 rounded-xl bg-amber-500 text-white font-black whitespace-nowrap text-sm">退回待折疊</button>`);
+                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black whitespace-nowrap">作廢</button>`);
                 } else if (record.status === WASH_STATUS_VOIDED) {
-                    actions.push(`<button type="button" data-restore="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white font-black">恢復</button>`);
+                    actions.push(`<button type="button" data-restore="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white font-black whitespace-nowrap">恢復</button>`);
                 }
-                actions.push(`<button type="button" data-audit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-gray-100 text-gray-800 font-black">紀錄</button>`);
+                actions.push(`<button type="button" data-audit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-gray-100 text-gray-800 font-black whitespace-nowrap">紀錄</button>`);
                 return `<article class="card p-4">
                     <div class="flex justify-between gap-2 items-start">
                         <div>
@@ -525,6 +525,11 @@
             }
         };
 
+        function snapText(snap) {
+            if (!snap) return '—';
+            const items = (snap.items || []).map(line => `${line.item}×${line.qty}`).join('、');
+            return `${snap.baseName || ''} ${snap.department || ''}｜${snap.status || ''}｜${items || '無品項'}`;
+        }
         function openAudit(id) {
             const record = currentRecord(id);
             const rows = record?.audit || [];
@@ -532,10 +537,10 @@
                 <div class="border rounded-xl p-3">
                     <p class="font-black">${esc(entry.action)}　${esc(entry.actor)}　${esc(formatTaipeiStamp(entry.at) || entry.at)}</p>
                     ${entry.reason ? `<p class="text-sm font-bold text-gray-600">原因：${esc(entry.reason)}</p>` : ''}
-                    <p class="text-xs font-bold text-gray-500 mt-1">改前：${esc(JSON.stringify(entry.before || {}))}</p>
-                    <p class="text-xs font-bold text-gray-500">改後：${esc(JSON.stringify(entry.after || {}))}</p>
-                    ${(entry.inventoryChanges || []).map(change => `<p class="text-xs font-bold text-blue-800">${esc(change.date)} ${esc(change.hotel)} ${esc(change.item)}：${esc(change.before)} → ${esc(change.after)}</p>`).join('')}
-                    ${(entry.warnings || []).map(text => `<p class="text-xs font-bold text-amber-800">${esc(text)}</p>`).join('')}
+                    <p class="text-sm font-bold text-gray-600 mt-1">改前：${esc(snapText(entry.before))}</p>
+                    <p class="text-sm font-bold text-gray-600">改後：${esc(snapText(entry.after))}</p>
+                    ${(entry.inventoryChanges || []).map(change => `<p class="text-sm font-bold text-blue-800">${esc(change.date)} ${esc(change.hotel)} ${esc(change.item)}：${esc(change.before)} → ${esc(change.after)}</p>`).join('')}
+                    ${(entry.warnings || []).map(text => `<p class="text-sm font-bold text-amber-800">${esc(text)}</p>`).join('')}
                 </div>`).join('') : '<p class="font-bold text-gray-500">還沒有修改紀錄</p>';
             document.getElementById('auditModal').classList.remove('hidden');
         }

@@ -308,7 +308,7 @@ export function moveWashWriteback({
 }
 
 export function formatInventoryChange(change) {
-    const sign = change.delta > 0 ? `＋${change.delta}` : String(change.delta);
+    const sign = change.delta > 0 ? `＋${change.delta}` : (change.delta < 0 ? `－${Math.abs(change.delta)}` : '0');
     const clamp = change.clamped ? '（數量不足，已扣到 0）' : '';
     return `${change.date}／${change.hotel}／${change.item}：現場數量 ${change.before} → ${change.after}（${sign}）${clamp}`;
 }
