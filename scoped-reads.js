@@ -46,6 +46,14 @@
   if(kind==='logistics'&&norm(keyword).startsWith('花季'))for(const branch of ['A','C'])for(const v of variants('花季'+branch+'館'))out.add(v);
   return [...out];
  }
+ // 後台查詢用。範本對得到就照舊縮小範圍；對不到時只會查到關鍵字本身，
+ // 實際單據卻常寫成「客戶 部門」。這時改讀該日期區間，再由畫面用關鍵字留下有紀錄的客戶。
+ function adminValues(rows,keyword,kind='inventory'){
+  const values=names(rows,keyword,kind);
+  if(!values)return null;
+  const keyVars=new Set(variants(keyword).map(norm));
+  return values.some(value=>!keyVars.has(norm(value)))?values:null;
+ }
  function queries(api,db,name,start,end,{field='',values=null,dateField='date',timestamps=false,canonicalDates=false}={}){
   if(values&&values.length===0)return [];
   const filters=values?chunks([...new Set(values)],10):[null],result=[];
@@ -60,5 +68,5 @@
   for(const batch of chunks(planned,4))snaps.push(...await Promise.all(batch.map(q=>api.getDocsFromServer(q))));
   return snaps;
  }
- root.ScopedReads={norm,dates,variants,names,queries,read,chunks};
+ root.ScopedReads={norm,dates,variants,names,adminValues,queries,read,chunks};
 })(typeof window==='object'?window:globalThis);

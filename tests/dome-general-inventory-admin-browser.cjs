@@ -36,5 +36,24 @@ const templates = { old: mk([['巨蛋', '房務', '床單'], ['巨蛋一般', '�
     check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 2)));
     await page.close();
   }
+  // 範本沒有的客戶，只要區間內有盤點紀錄，搜尋短名也要列出來才能刪。
+  {
+    const page = await browser.newPage(); const errors = [];
+    page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => d.accept());
+    await page.addInitScript(s => { window.__seed = s; }, { 'inventory_config/master_template': { items: templates.old, deliverySchedules: [] },
+      'inventory_records/2026-12-30_測試館 房務_床單': { date: '2026-12-30', hotel: '測試館 房務', item: '床單', count: '2' },
+      'inventory_records/2026-12-30_巨蛋 房務_床單': { date: '2026-12-30', hotel: '巨蛋 房務', item: '床單', count: '9' } });
+    for (const [name, file] of [['firestore', 'fake-firestore.js'], ['app', 'fake-app.js'], ['storage', 'fake-storage.js']])
+      await page.route(`https://www.gstatic.com/firebasejs/10.13.0/firebase-${name}.js`, r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(F + '/' + file, 'utf8') }));
+    await page.route(/cdn\.(tailwindcss|jsdelivr)/, r => r.fulfill({ contentType: 'text/javascript', body: '' }));
+    await page.route('https://script.google.com/**', r => r.fulfill({ status: 500, body: '' }));
+    await page.goto('http://localhost:8750/boss_admin.html');
+    await page.waitForFunction(() => typeof window.loadInvData === 'function', null, { timeout: 15000 });
+    await page.evaluate(() => { document.getElementById('invStartDate').value = '2026-12-29'; document.getElementById('invEndDate').value = '2026-12-31'; document.getElementById('invFetchHotel').value = '測試館'; return loadInvData(); });
+    const hotels = await page.evaluate(() => [...document.getElementById('fltInvHotel').options].map(o => o.value).filter(Boolean));
+    check(hotels.includes('測試館 房務') && !hotels.includes('巨蛋 房務'), 'unlisted hotel with records is listed for delete: ' + hotels.join('|'));
+    check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 2)));
+    await page.close();
+  }
   await browser.close(); server.close();
 })();
