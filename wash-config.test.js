@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    WASH_ITEMS, collectWashItems, isRestaurantDepartment, washHotelList,
+} from './wash-config.js';
+
+test('wash item list stays in the requested order', () => {
+    assert.deepEqual(WASH_ITEMS, [
+        '羽毛被', '枕頭', '床墊', '棉被', '毛毯', '坐墊', '抱枕套', '涼被',
+        '嬰兒被', '嬰兒床裙', '嬰兒床包', '嬰兒頭圍', '嬰兒床圍', '嬰兒枕套',
+        '門簾', '浴簾', '口布', '窗簾', '沙發套', '床尾巾', '床裙',
+    ]);
+    assert.equal(WASH_ITEMS.length, 21);
+});
+
+test('restaurant departments reuse the existing dining names', () => {
+    assert.equal(isRestaurantDepartment('日航', '餐廳'), true);
+    assert.equal(isRestaurantDepartment('H2O', '西餐'), true);
+    assert.equal(isRestaurantDepartment('H2O', '中餐'), true);
+    assert.equal(isRestaurantDepartment('驛館', '法餐'), true);
+    assert.equal(isRestaurantDepartment('驛館', '酒吧'), true);
+    assert.equal(isRestaurantDepartment('承億', '餐廳(全日餐廳)'), true);
+    assert.equal(isRestaurantDepartment('承億', '賀鴨郎(B1中餐廳)'), true);
+    assert.equal(isRestaurantDepartment('承億', 'BARKAO'), true);
+    assert.equal(isRestaurantDepartment('鼎王', '七賢'), true);
+    assert.equal(isRestaurantDepartment('洲際', '餐飲部'), true);
+    assert.equal(isRestaurantDepartment('驛館', '房務'), false);
+    assert.equal(isRestaurantDepartment('花季', '裸湯'), false);
+    assert.equal(isRestaurantDepartment('麥當勞', '房務'), false);
+});
+
+test('home list keeps hotel order and drops restaurant-only hotels', () => {
+    const { hotels, excluded } = washHotelList([
+        { baseName: '驛館', deptName: '房務' },
+        { baseName: '驛館', deptName: '法餐' },
+        { baseName: '驛館', deptName: '酒吧' },
+        { baseName: '夏登', deptName: '餐廳' },
+        { baseName: 'H2O', deptName: '房務' },
+        { baseName: 'H2O', deptName: '西餐' },
+        { baseName: '鼎王', deptName: '七賢' },
+        { baseName: '鼎王', deptName: '無老鍋' },
+    ]);
+    assert.deepEqual(hotels, [
+        { hotel: '驛館', departments: ['房務'] },
+        { hotel: 'H2O', departments: ['房務'] },
+    ]);
+    assert.deepEqual(excluded.map(row => `${row.hotel} ${row.department}`), [
+        '驛館 法餐', '驛館 酒吧', '夏登 餐廳', 'H2O 西餐', '鼎王 七賢', '鼎王 無老鍋',
+    ]);
+});
+
+test('submit keeps only qty > 0 and rejects an empty sheet', () => {
+    assert.deepEqual(collectWashItems({ 羽毛被: '2', 枕頭: '', 床墊: '0', 毛毯: 3 }), [
+        { item: '羽毛被', qty: 2 },
+        { item: '毛毯', qty: 3 },
+    ]);
+    assert.throws(() => collectWashItems({ 羽毛被: '0' }), /至少填一項/);
+    assert.throws(() => collectWashItems({ 羽毛被: '1.5' }), /正整數/);
+});
