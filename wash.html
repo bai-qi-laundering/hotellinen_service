@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <title>洗滌登記</title>
+    <script src="firebase-guard.js?v=20261212-guard"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="inventory-hotel.js?v=20261110-pin-hotel"></script>
+    <style>
+        body { background-color: #f3f4f6; touch-action: manipulation; }
+        .main-container { max-width: 500px; margin: 0 auto; }
+        #signCanvas { display: block; width: 100%; height: 220px; background: #fff; border: 2px dashed #cbd5e1; border-radius: 0.5rem; touch-action: none; cursor: crosshair; }
+        #signModal { overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+        #signModal button { min-height: 44px; touch-action: manipulation; }
+        .qty-input { font-size: 1.75rem; }
+    </style>
+</head>
+<body class="p-3 pb-32 relative overflow-x-hidden">
+    <div id="toast" class="fixed top-10 left-1/2 transform -translate-x-1/2 bg-green-700 text-white px-6 py-3 rounded-full shadow-lg transition-opacity duration-300 opacity-0 pointer-events-none z-[10000] font-bold">已送出</div>
+    <div id="msgModal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[20000]">
+        <div class="bg-white p-6 rounded-3xl w-full max-w-sm text-center shadow-2xl">
+            <div class="text-6xl mb-4">⚠️</div>
+            <h3 id="msgText" class="text-xl font-bold text-gray-800 mb-6 leading-relaxed whitespace-pre-line break-words">提示訊息</h3>
+            <button type="button" onclick="closeMsg()" class="w-full py-4 bg-blue-600 text-white rounded-xl font-black text-xl shadow-md">我知道了</button>
+        </div>
+    </div>
+
+    <div class="main-container">
+        <div id="homeView">
+            <div class="flex justify-between items-start mb-4 mt-4 px-1 gap-2">
+                <div>
+                    <h1 class="text-4xl font-black text-gray-800">洗滌登記</h1>
+                    <p class="text-sm font-bold text-gray-500 mt-1">選擇飯店後填數量並簽名</p>
+                </div>
+                <div class="flex flex-col gap-2">
+                    <a href="wash-fold.html" class="bg-blue-100 text-blue-800 px-3 py-2 rounded-xl font-bold text-sm shadow-sm text-center">折疊</a>
+                    <a href="index.html" class="bg-gray-100 text-gray-800 px-3 py-2 rounded-xl font-bold text-sm shadow-sm text-center">布品登記</a>
+                </div>
+            </div>
+            <p id="mockBanner" class="hidden mb-4 text-sm font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded-lg px-3 py-2">練習模式：資料只在這台手機，不會寫進正式資料庫。</p>
+            <div class="bg-white p-5 rounded-2xl shadow-sm mb-6 flex flex-col gap-4 border border-gray-200">
+                <div class="relative w-full h-16">
+                    <span class="absolute left-5 top-4 text-gray-400 text-3xl">🔍</span>
+                    <input id="searchInput" class="w-full h-full border-2 border-blue-200 focus:border-blue-500 rounded-xl text-2xl font-bold pl-16 pr-4 outline-none" placeholder="搜尋飯店名稱..." oninput="renderHome()">
+                </div>
+            </div>
+            <div id="hotelGrid" class="grid grid-cols-3 gap-3 pb-10"></div>
+        </div>
+
+        <div id="hotelView" class="hidden">
+            <div class="flex items-center gap-2 mb-4 mt-2">
+                <button type="button" onclick="goHome()" class="bg-gray-800 text-white px-3 py-3 rounded-xl font-black text-lg shadow-md">⬅️</button>
+                <h1 id="currentBaseHotelTitle" class="text-3xl font-black text-blue-900 flex-1 text-center truncate px-1">飯店名稱</h1>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-sm mb-5 border border-gray-200">
+                <div class="relative w-full">
+                    <select id="deptSelect" onchange="changeDept(this.value)" class="w-full text-center font-black text-2xl p-4 outline-none bg-blue-100 border-2 border-blue-300 rounded-xl text-blue-900 appearance-none shadow-sm"></select>
+                    <div class="pointer-events-none absolute inset-y-0 right-4 flex items-center px-2 text-blue-900">
+                        <svg class="fill-current h-8 w-8" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                    </div>
+                </div>
+            </div>
+            <div id="itemsList" class="space-y-3"></div>
+            <button type="button" id="submitWashBtn" onclick="openWashSign()" class="w-full mt-6 py-4 bg-blue-600 text-white rounded-xl font-black text-xl shadow-md">簽名送出</button>
+        </div>
+    </div>
+
+    <div id="signModal" class="hidden fixed inset-0 bg-black/70 flex items-start justify-center p-4 z-[10000]" onclick="if(event.target === this) closeSign()">
+        <div class="bg-white p-4 rounded-3xl w-full max-w-sm" onclick="event.stopPropagation()">
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="text-lg font-black text-blue-800">洗滌人員簽名</h2>
+                <button type="button" onclick="clearCanvas()" class="text-sm text-red-500 font-bold px-3 py-2 shrink-0 ml-2 rounded-lg bg-red-50 border border-red-200">清除重寫</button>
+            </div>
+            <canvas id="signCanvas"></canvas>
+            <div class="mt-4 flex gap-2">
+                <button type="button" onclick="closeSign()" class="flex-1 py-4 bg-gray-200 text-gray-700 rounded-xl font-bold text-xl">取消</button>
+                <button type="button" id="signConfirmBtn" onclick="confirmWash()" class="flex-1 py-4 bg-blue-600 text-white rounded-xl font-bold text-xl shadow-md">確認簽名</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { WASH_ITEMS, washHotelList, collectWashItems } from './wash-config.js?v=20270101-wash';
+        import { buildWashRecord } from './wash-flow.js?v=20270101-wash';
+        import { setupWashPad, washSignaturePath } from './wash-sign.js?v=20270101-wash';
+        import { taipeiParts } from './special-time.js?v=20261027-inventory';
+        import { FALLBACK_HOTELS } from './special-config.js?v=20261027-special';
+
+        const pageParams = new URLSearchParams(location.search);
+        const useMock = pageParams.get('mock') === '1';
+        const MOCK_KEY = 'baiqi_wash_records_mock_v1';
+        const firebaseConfig = {
+            apiKey: 'AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4',
+            authDomain: 'hotel-inventory-3a1ad.firebaseapp.com',
+            projectId: 'hotel-inventory-3a1ad',
+            storageBucket: 'hotel-inventory-3a1ad.firebasestorage.app',
+            messagingSenderId: '363844184412',
+            appId: '1:363844184412:web:66cdd6425d53bde75f3999',
+        };
+
+        let db = null;
+        let storage = null;
+        let fsApi = null;
+        let stApi = null;
+        let masterData = [];
+        let hotelChoices = [];
+        let currentBaseHotel = '';
+        let currentDept = '';
+        let currentHotelName = '';
+        let qtyByItem = {};
+        let pad = null;
+        let saving = false;
+
+        const mockTemplate = () => {
+            const restaurantOnly = new Set(['夏登', '天慕', '建工', '林森', '永心', '福客來', '禾寓', '禾鮨', '老新', '萊特薇庭', '金馬', '雅樂十刻', '雅樂廚苑', '高廬', '鴨點棧明誠', '鴨點棧華夏']);
+            const rows = [];
+            for (const hotel of FALLBACK_HOTELS) {
+                if (hotel === '鼎王') {
+                    rows.push({ baseName: '鼎王', deptName: '七賢', hotel: '鼎王 七賢', item: '口布' });
+                    rows.push({ baseName: '鼎王', deptName: '富國', hotel: '鼎王 富國', item: '口布' });
+                    rows.push({ baseName: '鼎王', deptName: '無老鍋', hotel: '鼎王 無老鍋', item: '口布' });
+                    continue;
+                }
+                if (restaurantOnly.has(hotel)) {
+                    rows.push({ baseName: hotel, deptName: '餐廳', hotel: `${hotel} 餐廳`, item: '口布' });
+                    continue;
+                }
+                rows.push({ baseName: hotel, deptName: '房務', hotel: `${hotel} 房務`, item: '床單' });
+                rows.push({ baseName: hotel, deptName: '特處', hotel: `${hotel} 特處`, item: '特處床單' });
+            }
+            rows.push({ baseName: 'H2O', deptName: '西餐', hotel: 'H2O 西餐', item: '口布' });
+            rows.push({ baseName: 'H2O', deptName: '中餐', hotel: 'H2O 中餐', item: '口布' });
+            rows.push({ baseName: '日航', deptName: '餐廳', hotel: '日航 餐廳', item: '口布' });
+            rows.push({ baseName: '驛館', deptName: '法餐', hotel: '驛館 法餐', item: '口布' });
+            rows.push({ baseName: '驛館', deptName: '酒吧', hotel: '驛館 酒吧', item: '口布' });
+            return rows;
+        };
+
+        function showMessage(text) {
+            document.getElementById('msgText').innerText = text;
+            document.getElementById('msgModal').classList.remove('hidden');
+        }
+        window.closeMsg = function() { document.getElementById('msgModal').classList.add('hidden'); };
+        function showToast(text) {
+            const toast = document.getElementById('toast');
+            toast.innerText = text;
+            toast.classList.remove('opacity-0');
+            setTimeout(() => toast.classList.add('opacity-0'), 2500);
+        }
+        function readMock() {
+            try { return JSON.parse(localStorage.getItem(MOCK_KEY) || '[]'); } catch { return []; }
+        }
+        function writeMock(rows) { localStorage.setItem(MOCK_KEY, JSON.stringify(rows)); }
+
+        function applyTemplate(rows) {
+            masterData = rows || [];
+            hotelChoices = washHotelList(masterData).hotels;
+            renderHome();
+            const openHotel = pageParams.get('hotel');
+            if (openHotel) goToHotel(openHotel);
+        }
+
+        window.renderHome = function() {
+            const keyword = document.getElementById('searchInput').value.trim().toLowerCase();
+            const filtered = hotelChoices.filter(row => row.hotel.toLowerCase().includes(keyword));
+            const grid = document.getElementById('hotelGrid');
+            if (!filtered.length) {
+                grid.innerHTML = `<div class="col-span-3 text-center py-10 text-gray-500 font-bold text-2xl">${hotelChoices.length ? '找不到飯店' : '正在載入飯店清單…'}</div>`;
+                return;
+            }
+            grid.innerHTML = filtered.map(row => `
+                <button type="button" data-hotel="${row.hotel.replace(/"/g, '&quot;')}" class="rounded-2xl p-1 min-w-0 flex items-center justify-center aspect-square border-2 bg-white text-blue-900 shadow-md active:bg-blue-100 border-blue-200">
+                    <span class="text-3xl break-words w-full text-center leading-tight tracking-wide font-black">${row.hotel}</span>
+                </button>`).join('');
+            grid.querySelectorAll('button[data-hotel]').forEach(button => {
+                button.onclick = () => goToHotel(button.dataset.hotel);
+            });
+        };
+
+        function goToHotel(baseName) {
+            const choice = hotelChoices.find(row => row.hotel === baseName);
+            if (!choice) return;
+            currentBaseHotel = baseName;
+            currentDept = choice.departments.includes('房務') ? '房務' : choice.departments[0];
+            qtyByItem = {};
+            document.getElementById('homeView').classList.add('hidden');
+            document.getElementById('hotelView').classList.remove('hidden');
+            document.getElementById('currentBaseHotelTitle').innerText = baseName;
+            document.getElementById('deptSelect').innerHTML = choice.departments.map(dept =>
+                `<option value="${dept}" ${dept === currentDept ? 'selected' : ''}>📂 ${dept}</option>`).join('');
+            updateHotelName();
+            renderItems();
+        }
+        window.goHome = function() {
+            document.getElementById('homeView').classList.remove('hidden');
+            document.getElementById('hotelView').classList.add('hidden');
+            document.getElementById('searchInput').value = '';
+            renderHome();
+        };
+        window.changeDept = function(dept) {
+            currentDept = dept;
+            qtyByItem = {};
+            updateHotelName();
+            renderItems();
+        };
+        function updateHotelName() {
+            currentHotelName = window.InventoryHotel
+                ? window.InventoryHotel.resolve(currentBaseHotel, currentDept, masterData)
+                : `${currentBaseHotel} ${currentDept}`.trim();
+        }
+        function renderItems() {
+            document.getElementById('itemsList').innerHTML = WASH_ITEMS.map(item => `
+                <label class="bg-white border-2 border-gray-200 shadow-sm p-4 rounded-2xl flex items-center justify-between gap-3">
+                    <span class="font-black text-2xl text-gray-800">${item}</span>
+                    <input data-item="${item}" class="qty-input w-28 h-16 text-center font-black border-2 border-blue-200 rounded-xl outline-none focus:border-blue-500" inputmode="numeric" pattern="[0-9]*" placeholder="0" value="${qtyByItem[item] || ''}">
+                </label>`).join('');
+            document.querySelectorAll('#itemsList input[data-item]').forEach(input => {
+                input.addEventListener('input', () => { qtyByItem[input.dataset.item] = input.value.trim(); });
+            });
+        }
+
+        window.openWashSign = function() {
+            try { collectWashItems(qtyByItem); }
+            catch (error) { return showMessage(error.message); }
+            document.getElementById('signModal').classList.remove('hidden');
+            requestAnimationFrame(() => { pad = setupWashPad(document.getElementById('signCanvas')); });
+        };
+        window.closeSign = function() { document.getElementById('signModal').classList.add('hidden'); };
+        window.clearCanvas = function() { pad?.clear(); };
+
+        async function storeSignature(dataUrl, id) {
+            if (useMock || !storage) return dataUrl;
+            try {
+                const date = taipeiParts().date;
+                const file = stApi.ref(storage, washSignaturePath(date, id, 'wash', Date.now()));
+                await stApi.uploadString(file, dataUrl, 'data_url');
+                return await stApi.getDownloadURL(file);
+            } catch (error) {
+                console.warn(error);
+                return dataUrl;
+            }
+        }
+
+        window.confirmWash = async function() {
+            if (saving) return;
+            if (!pad?.hasInk()) return showMessage('請先在空白處簽名喔！');
+            let items;
+            try { items = collectWashItems(qtyByItem); }
+            catch (error) { return showMessage(error.message); }
+            saving = true;
+            const btn = document.getElementById('signConfirmBtn');
+            btn.disabled = true;
+            btn.innerText = '送出中…';
+            try {
+                const stamp = taipeiParts();
+                const id = useMock ? `mock-${Date.now()}` : fsApi.doc(fsApi.collection(db, 'wash_records')).id;
+                const signature = await storeSignature(pad.dataUrl(), id);
+                const record = buildWashRecord({
+                    id,
+                    baseName: currentBaseHotel,
+                    department: currentDept,
+                    hotel: currentHotelName,
+                    items,
+                    washSignature: signature,
+                    washSignedAt: `${stamp.date}T${stamp.time}+08:00`,
+                    washDate: stamp.date,
+                });
+                if (useMock) {
+                    const rows = readMock();
+                    rows.push(record);
+                    writeMock(rows);
+                } else {
+                    if (!db) throw new Error('尚未連上資料庫');
+                    const { id: _id, ...fields } = record;
+                    await fsApi.setDoc(fsApi.doc(db, 'wash_records', id), fields);
+                }
+                closeSign();
+                showToast('洗滌登記已送出，狀態：待折疊');
+                goHome();
+            } catch (error) {
+                const text = String(error?.message || '');
+                showMessage(/permission|insufficient/i.test(text)
+                    ? '無法寫入洗滌登記（Firebase 權限不足）。請老闆允許 wash_records 讀寫。'
+                    : (text || '送出失敗，請再試一次。'));
+            } finally {
+                saving = false;
+                btn.disabled = false;
+                btn.innerText = '確認簽名';
+            }
+        };
+
+        async function boot() {
+            if (useMock) {
+                document.getElementById('mockBanner').classList.remove('hidden');
+                applyTemplate(mockTemplate());
+                return;
+            }
+            applyTemplate(FALLBACK_HOTELS.map(hotel => ({ baseName: hotel, deptName: '房務', hotel: `${hotel} 房務`, item: '床單' })));
+            try {
+                const appMod = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js');
+                fsApi = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+                stApi = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-storage.js');
+                const app = appMod.initializeApp(firebaseConfig);
+                db = fsApi.initializeFirestore(app, { localCache: fsApi.memoryLocalCache(), experimentalForceLongPolling: true });
+                storage = stApi.getStorage(app);
+                const snap = await fsApi.getDoc(fsApi.doc(db, 'inventory_config', 'master_template'));
+                if (!snap.exists() || !Array.isArray(snap.data().items)) throw new Error('沒有飯店清單');
+                applyTemplate(snap.data().items);
+            } catch (error) {
+                console.warn(error);
+                showMessage('連不上資料庫。可以先看畫面；正式寫入需要網路與 Firebase 權限。');
+            }
+        }
+        boot();
+    </script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { inventoryDocId } from './special-inventory.js';
+import {
+    applyFoldWriteback, buildWashInventoryWrites, mergeWashInventoryRecord,
+} from './wash-inventory.js';
+import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js';
+
+const wash = {
+    id: 'wash-1',
+    baseName: '驛館',
+    department: '房務',
+    hotel: '驛館 房務',
+    items: [{ item: '羽毛被', qty: 4 }, { item: '枕頭', qty: 8 }],
+    status: WASH_STATUS_PENDING,
+};
+
+test('write-back uses the wash hotel and fold date, same doc id as 布品登記', () => {
+    const writes = buildWashInventoryWrites(wash, {
+        date: '2027-01-01', signature: 'fold-sig', timestamp: '2027-01-01T16:00:00+08:00',
+    });
+    assert.equal(writes[0].id, inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'));
+    assert.equal(writes[0].hotel, '驛館 房務');
+    assert.equal(writes[0].count, '4');
+    assert.deepEqual(writes[0].washSourceIds, ['wash-1']);
+    assert.equal(writes[1].item, '枕頭');
+});
+
+test('existing 現場數量 is added, not overwritten, and 複點數量 stays', () => {
+    const incoming = buildWashInventoryWrites(wash, {
+        date: '2027-01-01', signature: 'fold-sig', timestamp: 't2',
+    })[0];
+    const merged = mergeWashInventoryRecord({
+        date: '2027-01-01', hotel: '驛館 房務', item: '羽毛被',
+        count: '3', doubleCount: '3', washSourceIds: ['older'],
+    }, incoming);
+    assert.equal(merged.count, '7');
+    assert.equal(merged.doubleCount, '3');
+    assert.deepEqual(merged.washSourceIds, ['older', 'wash-1']);
+});
+
+test('the same wash id is not added twice', () => {
+    const incoming = buildWashInventoryWrites(wash, {
+        date: '2027-01-01', signature: 'fold-sig', timestamp: 't2',
+    })[0];
+    const first = mergeWashInventoryRecord({ count: '3', washSourceIds: [] }, incoming);
+    const again = mergeWashInventoryRecord(first, incoming);
+    assert.equal(again.count, '7');
+    assert.equal(again.alreadyApplied, true);
+});
+
+test('fold write-back is a no-op after the card is already 已折疊', () => {
+    const first = applyFoldWriteback({
+        wash,
+        inventoryById: new Map([[inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'), { count: '1' }]]),
+        foldSignature: 'fold-sig',
+        foldSignedAt: '2027-01-01T16:00:00+08:00',
+        foldDate: '2027-01-01',
+    });
+    assert.equal(first.alreadyDone, false);
+    assert.equal(first.washPatch.status, WASH_STATUS_FOLDED);
+    assert.equal(first.inventoryWrites[0].data.count, '5');
+    const second = applyFoldWriteback({
+        wash: { ...wash, status: WASH_STATUS_FOLDED },
+        inventoryById: new Map(),
+        foldSignature: 'fold-sig',
+        foldSignedAt: '2027-01-01T16:00:01+08:00',
+        foldDate: '2027-01-01',
+    });
+    assert.equal(second.alreadyDone, true);
+    assert.deepEqual(second.inventoryWrites, []);
+});
+
+test('an item missing from the department template is still written', () => {
+    const writes = buildWashInventoryWrites({
+        ...wash,
+        items: [{ item: '棉被', qty: 2 }],
+    }, { date: '2027-01-01', signature: 'sig', timestamp: 't' });
+    assert.equal(writes[0].item, '棉被');
+    assert.equal(writes[0].id, '2027-01-01_驛館 房務_棉被');
+});
+
+test('fold still requires a signature', () => {
+    assert.throws(() => applyFoldWriteback({
+        wash, foldSignedAt: 't', foldDate: '2027-01-01',
+    }), /簽名/);
+});
