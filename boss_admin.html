@@ -65,6 +65,18 @@
     </div>
 
     <!-- 系統客製化提示框 -->
+    <div id="invMoveConflict" class="hidden fixed inset-0 bg-black/60 z-[61000] flex items-center justify-center p-4" data-testid="inv-move-conflict">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-lg w-full border border-gray-100">
+            <h3 class="text-xl font-black text-gray-800 mb-3">目的日期已有盤點</h3>
+            <p id="invMoveConflictText" class="text-sm font-bold text-gray-700 leading-relaxed mb-3"></p>
+            <div id="invMoveConflictQty" class="text-sm"></div>
+            <div class="flex justify-end gap-3 mt-5">
+                <button type="button" id="invMoveConflictCancel" class="px-5 py-2.5 bg-gray-200 text-gray-700 rounded-lg font-bold">取消</button>
+                <button type="button" id="invMoveConflictOverwrite" class="px-5 py-2.5 bg-red-600 text-white rounded-lg font-bold">覆蓋</button>
+            </div>
+        </div>
+    </div>
+
     <div id="customModal" class="hidden fixed inset-0 bg-black/60 z-[60000] flex items-center justify-center backdrop-blur-sm">
         <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-gray-100">
             <h3 id="modalTitle" class="text-xl font-black text-gray-800 mb-4 border-b pb-2">提示</h3>
@@ -169,6 +181,9 @@
                     </button>
                     <button onclick="batchChangeInventoryDate()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold px-4 py-2 rounded-lg transition-colors text-sm shadow-sm flex items-center gap-1">
                         📅 批量改日期
+                    </button>
+                    <button onclick="loadInventoryDeleteBackups()" class="bg-white border border-blue-300 text-blue-700 font-bold px-4 py-2 rounded-lg transition-colors text-sm shadow-sm">
+                        撈回覆蓋的盤點
                     </button>
                     <button onclick="loadInvData()" id="invLoadBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2 rounded-lg transition-colors text-sm shadow-sm">
                         下載明細
@@ -422,6 +437,7 @@
         import { SPECIAL_IN_PROGRESS_STATUSES } from './special-status.js?v=20261204-special-open';
         import { mergeSpecialDocs, partitionSpecialRows, specialHotelChoices, specialItemChoices, normalizeSpecialItem, receivedInRange, isSpecialInProgress, specialHotelMatches } from './special-admin-filter.js?v=20261204-special-open';
         import { parseRouteSheet, parseScheduleSheet, planDriverWritebacks, commitDriverWritebacks, driverChoicePatch, driverWritebackFields, copiedDriverFields, storedDriverSource, driverStatusLabels, isDriverPerformanceExcluded, RESTORE_SCHEDULE_CHOICE, MANUAL_UNASSIGNED_CHOICE } from './driver-attribution.js?v=20261113-unsigned-lock';
+        import { backupDocId, createInventoryMockStore, describeRecord, inventoryDocId, planDateMove, quantityText, recordHasStoredData } from './inventory-admin-move.js?v=20270101-move';
 
         const firebaseConfig = {
             apiKey: "AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4",
@@ -588,8 +604,19 @@
             });
         };
 
+        const invMock = new URLSearchParams(location.search).get('invMock') === '1';
+        const invMockStore = invMock ? createInventoryMockStore() : null;
+        if (invMock) {
+            masterData = [
+                { hotel: '媚力泊 房務', baseName: '媚力泊', deptName: '房務', item: '床單' },
+                { hotel: '媚力泊 房務', baseName: '媚力泊', deptName: '房務', item: '被套' },
+                { hotel: '媚力泊 房務', baseName: '媚力泊', deptName: '房務', item: '枕套' },
+            ];
+        }
+
         async function ensureMasterData() {
             if (masterData.length > 0) return;
+            if (invMock) return;
             try {
                 const templateDoc = await adminReadTimeout(getDoc(doc(db, 'inventory_config', 'master_template')), '飯店與品項設定', 12000);
                 if (templateDoc.exists() && templateDoc.data().items) {
@@ -640,8 +667,9 @@
 
         const today = new Date();
         const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-        document.getElementById('invStartDate').value = getLocalDateString(firstDay);
-        document.getElementById('invEndDate').value = getLocalDateString(today);
+        document.getElementById('invStartDate').value = invMock ? '2026-12-29' : getLocalDateString(firstDay);
+        document.getElementById('invEndDate').value = invMock ? '2026-12-31' : getLocalDateString(today);
+        if (invMock) document.getElementById('invFetchHotel').value = '媚力泊';
         document.getElementById('invHistoryDate').value = getLocalDateString(today);
         document.getElementById('logStartDate').value = getLocalDateString(firstDay);
         document.getElementById('logEndDate').value = getLocalDateString(today);
@@ -728,11 +756,20 @@
             try {
                 await ensureMasterData();
 
+                invRecords = [];
+                if (invMock) {
+                    Object.entries(invMockStore.records).forEach(([id, data]) => {
+                        const dDate = standardizeDate(data.date);
+                        const hName = data.hotel || '';
+                        if (dDate < startDate || dDate > endDate) return;
+                        if (hotelKey && !String(hName).includes(hotelKey)) return;
+                        invRecords.push({ ...data, docId: id, date: dDate });
+                    });
+                } else {
                 const snapshots = await readAdminPeriod('inventory_records', startDate, endDate, hotelKey);
                 let uniqueDocs = new Map();
                 snapshots.forEach(snap => snap.forEach(doc => uniqueDocs.set(doc.id, doc)));
 
-                invRecords = [];
                 uniqueDocs.forEach((docSnap) => {
                     const data = docSnap.data();
                     let dDate = standardizeDate(data.date);
@@ -746,6 +783,7 @@
                         invRecords.push(data);
                     }
                 });
+                }
 
                 invRecords.sort((a, b) => {
                     if (a.date < b.date) return -1; if (a.date > b.date) return 1;
@@ -811,13 +849,15 @@
                         </td>
                         <td class="text-center">
                             <input type="date" value="${r.date || ''}" class="clean-input font-mono cursor-pointer" onchange="changeInventoryDate('${r.docId}', '${r.date}', this.value, '${r.hotel}', '${r.item}', this)">
+                            ${r.lastDateMove ? `<div class="text-[11px] text-gray-500 font-bold mt-1">${escapeAttr(r.lastDateMove)}</div>` : ''}
                         </td>
                         <td class="font-bold text-gray-800">${r.hotel}</td>
                         <td class="text-blue-700 font-bold">${r.item}</td>
-                        <td class="text-center font-bold text-gray-600">${r.count || '-'}</td>
+                        <td class="text-center font-black text-gray-800" data-testid="inv-count">${quantityText(r.count)}</td>
                         <td class="text-center"><div class="sig-container">${aSig}</div></td>
                         <td class="text-center font-bold text-blue-700">
-                            <input type="number" value="${r.doubleCount || ''}" class="clean-input text-center font-black text-blue-700 w-16" onblur="updateInvField('${r.docId}', 'doubleCount', this.value, this, '${r.hotel}', '${r.item}', '${r.date}')">
+                            <div class="font-black" data-testid="inv-double-count">${quantityText(r.doubleCount)}</div>
+                            <input type="number" value="${r.doubleCount ?? ''}" class="clean-input text-center font-black text-blue-700 w-16" onblur="updateInvField('${r.docId}', 'doubleCount', this.value, this, '${r.hotel}', '${r.item}', '${r.date}')">
                         </td>
                         <td class="text-center"><div class="sig-container">${dSig}</div></td>
                         <td>
@@ -979,13 +1019,14 @@
                     if (!r) continue;
 
                     const oldDate = r.date;
-                    const newDocId = await moveInventoryRecordWithLogistics(docId, oldDate, newDate, r.hotel, r.item);
+                    const moved = await confirmAndMoveInventoryDate(docId, oldDate, newDate, r.hotel, r.item);
+                    if (!moved) continue;
                     r.date = newDate;
-                    r.docId = newDocId;
+                    r.docId = moved.newId;
                     lastLogFetchKey = '';
                 }
                 showToast("✅ 批量修改日期完成！");
-                applyInvFilters();
+                await loadInvData();
             } catch (err) {
                 console.error(err);
                 await customAlert("批量修改過程發生錯誤：" + err.message);
@@ -1898,34 +1939,265 @@
             }
         };
 
+        function inventoryQtyLine(label, row) {
+            return `<div class="border rounded-lg p-3 mb-2">
+                <div class="font-black text-gray-800">${label}</div>
+                <div>${escapeAttr(row.date)}　${escapeAttr(row.hotel)}　${escapeAttr(row.item)}</div>
+                <div>現場數量 ${escapeAttr(row.count)}　複點數量 ${escapeAttr(row.doubleCount)}　結算數量 ${escapeAttr(row.settlement)}</div>
+                <div>${escapeAttr(row.signatureLabel)}</div>
+            </div>`;
+        }
+
+        function askInventoryOverwrite(summary) {
+            return new Promise(resolve => {
+                const modal = document.getElementById('invMoveConflict');
+                document.getElementById('invMoveConflictText').textContent =
+                    `${summary.target.date} 已經有【${summary.target.hotel}】${summary.target.item}。覆蓋後，原本那筆會先備份，之後可以撈回。兩筆數量不會合併。`;
+                document.getElementById('invMoveConflictQty').innerHTML =
+                    inventoryQtyLine('要搬過去的單', summary.source) + inventoryQtyLine('目的日期現有的單', summary.target);
+                modal.classList.remove('hidden');
+                const finish = value => {
+                    modal.classList.add('hidden');
+                    resolve(value);
+                };
+                document.getElementById('invMoveConflictCancel').onclick = () => finish(false);
+                document.getElementById('invMoveConflictOverwrite').onclick = () => finish(true);
+            });
+        }
+
+        function logisticsSigned(receipt) {
+            return !!(receipt && InventoryOpenDate.signed(receipt));
+        }
+
+        function movedLogisticsItem(invData, item, existing) {
+            const qty = settlementQuantityForLogistics(invData);
+            const next = existing ? { ...existing } : {
+                itemName: item,
+                auntNote: invData.note || '',
+                driverNote: '後台修改盤點日期同步搬移',
+            };
+            next.originalQty = qty;
+            next.actualQty = qty;
+            next.driverNote = next.driverNote || '後台修改盤點日期同步搬移';
+            return next;
+        }
+
+        function settlementQuantityForLogistics(invData) {
+            if (invData.doubleCount !== undefined && invData.doubleCount !== null && String(invData.doubleCount).trim() !== '') {
+                return String(invData.doubleCount).trim();
+            }
+            if (invData.count !== undefined && invData.count !== null && String(invData.count).trim() !== '') {
+                return String(invData.count).trim();
+            }
+            return '0';
+        }
+
+        function planLogisticsMove(oldLog, newLog, item, invData) {
+            if (logisticsSigned(oldLog) || logisticsSigned(newLog)) {
+                return { skipped: true, reason: '物流簽收已簽名，盤點日期已改，物流簽收留在原日期。' };
+            }
+            const oldItems = oldLog ? [...(oldLog.items || [])] : [];
+            const oldIndex = oldItems.findIndex(row => itemMatchesName(row, item));
+            let moved = oldIndex > -1 ? oldItems.splice(oldIndex, 1)[0] : null;
+            moved = movedLogisticsItem(invData, item, moved);
+            const newItems = newLog ? [...(newLog.items || [])] : [];
+            const newIndex = newItems.findIndex(row => itemMatchesName(row, item));
+            if (newIndex > -1) newItems[newIndex] = { ...newItems[newIndex], ...moved };
+            else newItems.push(moved);
+            return { skipped: false, oldItems, newItems, hadOld: !!oldLog, hadNew: !!newLog };
+        }
+
+        async function readInventoryForMove(docId) {
+            if (invMock) {
+                const data = invMockStore.records[docId];
+                return data ? { ...data } : null;
+            }
+            const snap = await getDoc(doc(db, 'inventory_records', docId));
+            return snap.exists() ? snap.data() : null;
+        }
+
+        async function moveInventoryRecordForAdmin(docId, oldDate, newDate, hotel, item, overwrite) {
+            const now = getLocalTimeString(new Date());
+            if (invMock) {
+                const source = invMockStore.records[docId];
+                const targetId = inventoryDocId(newDate, source?.hotel || hotel, source?.item || item);
+                const plan = planDateMove({
+                    sourceId: docId,
+                    source,
+                    targetId,
+                    target: invMockStore.records[targetId] || null,
+                    newDate,
+                    overwrite,
+                    now,
+                });
+                const { hotelKeyword, deptName } = resolveLogisticsHotelParts(source.hotel || hotel);
+                const oldLogId = `${oldDate}_${hotelKeyword}_${deptName}`;
+                const newLogId = `${newDate}_${hotelKeyword}_${deptName}`;
+                const logistics = planLogisticsMove(invMockStore.logistics[oldLogId], invMockStore.logistics[newLogId], source.item || item, plan.moved);
+                if (plan.backup) invMockStore.deletes[backupDocId(plan.backup.originalId, now)] = plan.backup;
+                invMockStore.records[plan.newId] = plan.moved;
+                if (plan.deleteId !== plan.newId) delete invMockStore.records[plan.deleteId];
+                if (!logistics.skipped) {
+                    if (logistics.hadOld) {
+                        if (logistics.oldItems.length) invMockStore.logistics[oldLogId] = { ...invMockStore.logistics[oldLogId], items: logistics.oldItems };
+                        else delete invMockStore.logistics[oldLogId];
+                    }
+                    invMockStore.logistics[newLogId] = {
+                        ...(invMockStore.logistics[newLogId] || { date: newDate, hotelKeyword, deptName, clientSig: '', driverSig: '' }),
+                        items: logistics.newItems,
+                    };
+                }
+                return { newId: plan.newId, logisticsNote: logistics.skipped ? logistics.reason : '' };
+            }
+
+            return runTransaction(db, async tx => {
+                const oldRef = doc(db, 'inventory_records', docId);
+                const oldSnap = await tx.get(oldRef);
+                if (!oldSnap.exists()) throw new Error('找不到舊盤點資料，可能已被刪除。');
+                const source = oldSnap.data();
+                const targetId = inventoryDocId(newDate, source.hotel || hotel, source.item || item);
+                const targetRef = doc(db, 'inventory_records', targetId);
+                const targetSnap = targetId === docId ? oldSnap : await tx.get(targetRef);
+                const { hotelKeyword, deptName } = resolveLogisticsHotelParts(source.hotel || hotel);
+                const oldLogRef = doc(db, 'logistics_records', `${oldDate}_${hotelKeyword}_${deptName}`);
+                const newLogRef = doc(db, 'logistics_records', `${newDate}_${hotelKeyword}_${deptName}`);
+                const [oldLogSnap, newLogSnap] = await Promise.all([tx.get(oldLogRef), tx.get(newLogRef)]);
+                const plan = planDateMove({
+                    sourceId: docId,
+                    source,
+                    targetId,
+                    target: targetSnap.exists() && targetId !== docId ? targetSnap.data() : null,
+                    newDate,
+                    overwrite,
+                    now,
+                });
+                const logistics = planLogisticsMove(
+                    oldLogSnap.exists() ? oldLogSnap.data() : null,
+                    newLogSnap.exists() ? newLogSnap.data() : null,
+                    source.item || item,
+                    plan.moved,
+                );
+                if (plan.backup) {
+                    tx.set(doc(db, 'inventory_record_deletes', backupDocId(plan.backup.originalId, now)), plan.backup);
+                }
+                tx.set(targetRef, plan.moved);
+                if (docId !== plan.newId) tx.delete(oldRef);
+                if (!logistics.skipped) {
+                    if (oldLogSnap.exists()) {
+                        if (logistics.oldItems.length) tx.set(oldLogRef, { items: logistics.oldItems }, { merge: true });
+                        else tx.delete(oldLogRef);
+                    }
+                    if (newLogSnap.exists()) {
+                        tx.set(newLogRef, { items: logistics.newItems, forcedSync: true, manualDeletedReceipt: false }, { merge: true });
+                    } else {
+                        tx.set(newLogRef, {
+                            date: newDate,
+                            hotelKeyword,
+                            deptName,
+                            clientSig: '',
+                            driverSig: '',
+                            timestamp: now,
+                            forcedSync: true,
+                            manualDeletedReceipt: false,
+                            items: logistics.newItems,
+                        });
+                    }
+                }
+                return { newId: plan.newId, logisticsNote: logistics.skipped ? logistics.reason : '' };
+            });
+        }
+
+        async function confirmAndMoveInventoryDate(docId, oldDate, newDate, hotel, item) {
+            const source = await readInventoryForMove(docId);
+            if (!source) throw new Error('找不到舊盤點資料，可能已被刪除。');
+            const targetId = inventoryDocId(newDate, source.hotel || hotel, source.item || item);
+            const target = targetId === docId ? null : await readInventoryForMove(targetId);
+            let overwrite = false;
+            if (target && recordHasStoredData(target)) {
+                overwrite = await askInventoryOverwrite({
+                    source: describeRecord(source),
+                    target: describeRecord(target, newDate),
+                });
+                if (!overwrite) return null;
+            }
+            return moveInventoryRecordForAdmin(docId, oldDate, newDate, hotel, item, overwrite);
+        }
+
         window.changeInventoryDate = async function(docId, oldDate, newDate, hotel, item, inputEl) {
             if (!newDate || newDate === oldDate) {
                 inputEl.value = oldDate; return;
             }
-            const confirmChange = await customConfirm(`⚠️ 確定要將【${hotel} - ${item}】的盤點日期\n從 ${oldDate} 改為 ${newDate} 嗎？\n\n物流查帳後台的相同品項也會一起搬到新日期。`);
+            const confirmChange = await customConfirm(`確定要將【${hotel} - ${item}】的盤點日期\n從 ${oldDate} 改為 ${newDate} 嗎？\n\n已簽名的單也可以改。數量、簽名和來源都會一起搬。`);
             if (!confirmChange) {
                 inputEl.value = oldDate; return;
             }
 
             try {
-                showToast('⏳ 正在同步搬移盤點與物流資料...');
+                showToast('⏳ 正在搬移盤點資料...');
                 inputEl.style.opacity = '0.5';
-                const newDocId = await moveInventoryRecordWithLogistics(docId, oldDate, newDate, hotel, item);
+                const moved = await confirmAndMoveInventoryDate(docId, oldDate, newDate, hotel, item);
+                if (!moved) {
+                    inputEl.value = oldDate;
+                    return;
+                }
 
                 const localRecord = invRecords.find(r => r.docId === docId);
                 if (localRecord) {
                     localRecord.date = newDate;
-                    localRecord.docId = newDocId;
+                    localRecord.docId = moved.newId;
+                    localRecord.lastDateMove = `從 ${oldDate} 改到 ${newDate}`;
                 }
                 lastLogFetchKey = '';
-                showToast('✅ 日期修改完成，物流品項已同步搬移！');
-                applyInvFilters();
+                showToast(moved.logisticsNote ? `✅ 盤點日期已改。${moved.logisticsNote}` : '✅ 日期修改完成，未簽名的物流品項已一起搬移。');
+                await loadInvData();
             } catch (error) {
-                console.error('修改日期與同步物流失敗:', error);
+                console.error('修改日期失敗:', error);
                 await customAlert('修改失敗：' + error.message);
                 inputEl.value = oldDate;
             } finally {
                 inputEl.style.opacity = '1';
+            }
+        };
+
+        window.loadInventoryDeleteBackups = async function() {
+            try {
+                let rows = [];
+                if (invMock) {
+                    rows = Object.entries(invMockStore.deletes).map(([id, backup]) => ({ id, ...backup }));
+                } else {
+                    const snap = await getDocs(collection(db, 'inventory_record_deletes'));
+                    snap.forEach(docSnap => rows.push({ id: docSnap.id, ...docSnap.data() }));
+                }
+                if (!rows.length) {
+                    await customAlert('目前沒有被覆蓋、可以撈回的盤點。');
+                    return;
+                }
+                const lines = rows.map(row => {
+                    const record = row.record || {};
+                    return `${record.date || ''} ${record.hotel || ''} ${record.item || ''}　現場 ${quantityText(record.count)}　複點 ${quantityText(record.doubleCount)}`;
+                }).join('\n');
+                const ok = await customConfirm(`可以撈回的覆蓋備份：\n${lines}\n\n要撈回第一筆嗎？若該日期已有盤點，會先停下來。`);
+                if (!ok) return;
+                const first = rows[0];
+                if (invMock) {
+                    const id = first.originalId;
+                    if (invMockStore.records[id] && recordHasStoredData(invMockStore.records[id])) {
+                        throw new Error('這個日期已經有盤點資料，請先處理現有單據再撈回');
+                    }
+                    invMockStore.records[id] = { ...first.record };
+                    delete invMockStore.deletes[first.id];
+                } else {
+                    const live = await getDoc(doc(db, 'inventory_records', first.originalId));
+                    if (live.exists() && recordHasStoredData(live.data())) {
+                        throw new Error('這個日期已經有盤點資料，請先處理現有單據再撈回');
+                    }
+                    await setDoc(doc(db, 'inventory_records', first.originalId), first.record);
+                    await deleteDoc(doc(db, 'inventory_record_deletes', first.id));
+                }
+                showToast('✅ 已撈回被覆蓋的盤點');
+                await loadInvData();
+            } catch (error) {
+                await customAlert('撈回失敗：' + error.message);
             }
         };
 
@@ -2500,7 +2772,11 @@
             const cleanVal = newValue.trim();
 
             try {
-                await setDoc(doc(db, 'inventory_records', docId), { [field]: cleanVal, timestamp: getLocalTimeString(new Date()) }, { merge: true });
+                if (invMock) {
+                    if (invMockStore.records[docId]) invMockStore.records[docId][field] = cleanVal;
+                } else {
+                    await setDoc(doc(db, 'inventory_records', docId), { [field]: cleanVal, timestamp: getLocalTimeString(new Date()) }, { merge: true });
+                }
                 record[field] = cleanVal;
                 inputEl.style.opacity = '1';
                 showToast("✅ 資料已成功儲存！");
@@ -2732,9 +3008,9 @@
                         <td class="font-mono text-gray-700">${r.actionTime || r.timeString || '-'}</td>
                         <td class="font-bold text-gray-800">${r.hotel}</td>
                         <td class="text-blue-700 font-bold">${r.item}</td>
-                        <td class="text-center font-bold">${r.count || '-'}</td>
+                        <td class="text-center font-bold">${quantityText(r.count)}</td>
                         <td class="text-center"><div class="sig-container">${aSig}</div></td>
-                        <td class="text-center font-bold text-blue-700">${r.doubleCount || '-'}</td>
+                        <td class="text-center font-bold text-blue-700">${quantityText(r.doubleCount)}</td>
                         <td class="text-center"><div class="sig-container">${dSig}</div></td>
                         <td class="text-gray-600">${r.note || '-'}</td>
                         <td class="text-center">
@@ -3380,6 +3656,7 @@
         };
 
         switchMainTab('inventory');
+        if (invMock) loadInvData();
     </script>
 </body>
 </html>
