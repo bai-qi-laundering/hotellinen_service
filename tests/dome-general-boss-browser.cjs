@@ -1,4 +1,4 @@
-// 老闆頁：巨蛋一般列在巨蛋底下（開放日期標不鎖、物流後台算巨蛋 一般處理）。node tests/dome-general-boss-browser.cjs
+// 老闆頁：巨蛋一般列在巨蛋底下（開放日期標不鎖）；物流後台保留單據上的巨蛋一般，方便刪除。node tests/dome-general-boss-browser.cjs
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path'), http = require('http');
 const HERE = path.join(__dirname, 'open-date-browser'), ROOT = path.join(__dirname, '..');
@@ -63,7 +63,9 @@ const check = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) proc
   await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => b.offsetParent && /查詢|撈取|載入|讀取/.test(b.textContent)); b && b.click(); });
   await page.waitForTimeout(3000);
   const filter = await page.evaluate(() => [...document.getElementById('fltLogHotel').options].map(o => o.value));
-  check(filter.includes('巨蛋 一般處理') && !filter.some(v => v.startsWith('巨蛋一般')), 'logistics admin lists old and new 巨蛋一般 receipts under 巨蛋 一般處理: ' + filter.join('|'));
+  check(filter.some(v => v.startsWith('巨蛋一般')), 'logistics admin lists the stored 巨蛋一般 receipt so it can be deleted: ' + filter.join('|'));
+  const canDelete = await page.evaluate(() => [...document.querySelectorAll('#logTableBody button')].some(b => /deleteRecord\('logistics_records'/.test(b.getAttribute('onclick') || '')));
+  check(canDelete, 'listed 巨蛋一般 receipt has the existing delete button');
   check(errors.length === 0, 'no page errors ' + JSON.stringify(errors.slice(0, 3)));
   await browser.close(); server.close();
 })();

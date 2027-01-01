@@ -405,7 +405,7 @@
         </div>
         <div id="openDatesOutput"></div>
     </section>
-    <script src="scoped-reads.js?v=20270101-dome-old"></script>
+    <script src="scoped-reads.js?v=20270101-admin-records"></script>
     <script src="firebase-signature/functions/lib/flower-branch.js?v=20261231-dome-price"></script>
     <script src="firebase-signature/functions/lib/inventory-open-date.js?v=20261231-dome-list"></script>
     <script src="flower-receipts.js?v=20261129-funo-kisen"></script>
@@ -466,8 +466,16 @@
             const kind = ['logistics_records','special_items'].includes(name) ? 'logistics' : 'inventory';
             return ScopedReads.read({collection, query, where, getDocsFromServer:q=>adminReadTimeout(getDocsFromServer(q),'單據')}, db, name, start, end, {
                 field: name === 'logistics_records' ? 'hotelKeyword' : 'hotel',
-                values: ScopedReads.names(masterData, hotelKey, kind), dateField
+                values: ScopedReads.adminValues(masterData, hotelKey, kind), dateField
             });
+        }
+
+        function storedReceiptLabel(hotelKeyword, deptName) {
+            const hotel = String(hotelKeyword || '').trim();
+            const dept = String(deptName || '').trim();
+            if (!hotel) return dept;
+            if (!dept || dept === hotel) return hotel;
+            return hotel + ' ' + dept;
         }
 
         const GAS_API_URL = "https://script.google.com/macros/s/AKfycbxkUiqCGa85QiI8P91p4DEnd6exOuQ4VnBt4r-hrrQHImE-3Bg0KO3yVR3_EbG5yHovtA/exec";
@@ -1095,6 +1103,12 @@
                         return ((data.hotelKeyword || '') + (data.deptName || '')).normalize('NFKC').replace(/\s+/g, '').includes(search);
                     }));
                 }
+                // 後台刪除要看得到單據上原本的客戶名。巨蛋一般寫成 hotelKeyword 巨蛋一般，
+                // 併單後若改顯示巨蛋 一般處理，老闆會以為這家沒出現。
+                const storedReceipts = new Map([...uniqueDocs].map(([id, snapshot]) => {
+                    const data = snapshot.data();
+                    return [id, { hotelKeyword: data.hotelKeyword || '', deptName: data.deptName || '' }];
+                }));
                 uniqueDocs = FlowerReceipts.collapse(uniqueDocs);
                 logRecords = [];
                 let processedLogKeys = new Set();
@@ -1115,8 +1129,10 @@
                         processedLogKeys.add(matchKey);
                         processedLogKeys.add(docSnap.id);
 
-                        let hotelName = d.hotelKeyword || "";
-                        if(d.deptName && d.deptName !== d.hotelKeyword) hotelName += ` ${d.deptName}`;
+                        const stored = storedReceipts.get(docSnap.id) || {};
+                        const storedHotel = stored.hotelKeyword || d.hotelKeyword || "";
+                        const storedDept = stored.deptName || d.deptName || "";
+                        let hotelName = storedReceiptLabel(storedHotel, storedDept);
 
                         // ★ 若此單據被標記為「整張手動刪除 (manualDeletedReceipt)」，直接記錄到誤刪救援池並跳過顯示
                         if (d.manualDeletedReceipt) {
@@ -1124,8 +1140,8 @@
                                 docId: docSnap.id,
                                 matchKey,
                                 date: dDate,
-                                hotelKeyword: d.hotelKeyword || "",
-                                deptName: d.deptName || "房務",
+                                hotelKeyword: storedHotel,
+                                deptName: storedDept || "房務",
                                 hotelName,
                                 backupItems: Array.isArray(d.deletedBackupItems) ? d.deletedBackupItems : []
                             });
@@ -1227,8 +1243,8 @@
                              logRecords.push({
                                 id: docSnap.id,
                                 date: dDate,
-                                hotelKeyword: d.hotelKeyword,
-                                deptName: d.deptName,
+                                hotelKeyword: storedHotel,
+                                deptName: storedDept || d.deptName,
                                 hotel: hotelName,
                                 items: validItems,
                                 pendingInventoryItems,
