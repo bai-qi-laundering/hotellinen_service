@@ -21,6 +21,13 @@
   const out=new Set();
   const bases=new Set((rows||[]).map(row=>norm(row.baseName||row.hotel||'')));
   const keywordIsHotel=bases.has(norm(keyword));
+  // 舊名稱（巨蛋一般）已不在範本：改查母飯店底下的部門，連舊名稱的紀錄一起找。
+  const foldedParent=!keywordIsHotel&&globalThis.FlowerBranch?.statementParent?.(keyword);
+  if(foldedParent&&norm(foldedParent)!==norm(keyword)){
+   const out=new Set(names(rows,foldedParent,kind)||[]);
+   for(const v of variants(keyword))out.add(v);
+   return [...out];
+  }
   for(const row of rows||[]){
    const base=String(row.baseName||row.hotel||'').trim(),dept=String(row.deptName||'房務').trim(),full=String(row.hotel||base+' '+dept).trim();
    const branch=globalThis.FlowerBranch;
@@ -28,7 +35,8 @@
    const fragment=!keywordIsHotel && [base,full,base+' '+dept].some(s=>norm(s).includes(norm(keyword)));
    if(!owned && !fragment)continue;
    const labels=kind==='logistics'?[base]:[full,base+' '+dept];
-   if(owned && branch?.queryHotels)for(const name of branch.queryHotels(base, dept))labels.push(name);
+   // 併進母飯店的單位（巨蛋一般→巨蛋 一般處理）：舊名稱寫的盤點（巨蛋一般 一般處理）也要查得到。
+   if(owned && branch?.queryHotels)for(const name of branch.queryHotels(base, dept)){labels.push(name);if(kind!=='logistics'&&norm(name)!==norm(base))labels.push(name+' '+dept);}
    for(const label of labels)for(const v of variants(label))out.add(v);
    if(norm(base).startsWith('花季'))for(const v of variants(kind==='logistics'?'花季':full))out.add(v);
   }
