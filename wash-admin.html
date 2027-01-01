@@ -2,118 +2,200 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <title>老闆後台 - 洗滌登記</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>百麒物流 - 洗滌登記後台</title>
     <script src="firebase-guard.js?v=20261212-guard"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="inventory-hotel.js?v=20261110-pin-hotel"></script>
     <style>
-        body { background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-        .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; }
+        body { background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; padding-bottom: 70px; }
+
+        input[type="date"] { position: relative; }
+        input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0; width: 100%; height: 100%; position: absolute; top: 0; left: 0; }
+
+        .modern-table { width: 100%; border-collapse: collapse; text-align: left; }
+        .table-blue th { background-color: #3b5bdb; color: white; padding: 12px 16px; font-weight: 500; font-size: 15px; position: sticky; top: 0; z-index: 40; white-space: nowrap; }
+        .table-blue tr.main-row:nth-child(even) { background-color: #f8f9fc; }
+        .table-blue tr.main-row:nth-child(odd) { background-color: #ffffff; }
+        .table-blue tr.main-row:hover td { background-color: #edf2ff; }
+        .modern-table td { padding: 12px 16px; border-bottom: 1px solid #e9ecef; vertical-align: middle; font-size: 14px; color: #343a40; }
+
+        .header-select { background-color: transparent; color: white; border: none; outline: none; font-weight: bold; font-size: 15px; cursor: pointer; appearance: none; padding-right: 15px; background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e"); background-repeat: no-repeat; background-position: right center; background-size: 12px; }
+        .header-select option { background-color: #ffffff; color: #333; }
+
+        .sig-container { display: flex; justify-content: center; align-items: center; height: 35px; }
+        .sig-img { max-height: 100%; max-width: 80px; background-color: white; border: 1px solid #dee2e6; border-radius: 4px; }
+
+        .excel-bottom-bar { position: fixed; bottom: 0; left: 0; right: 0; background-color: #f1f3f5; border-top: 1px solid #dee2e6; display: flex; padding: 8px 16px 0px 16px; gap: 4px; z-index: 1000; box-shadow: 0 -2px 10px rgba(0,0,0,0.05); overflow-x: auto; }
+        .excel-tab { padding: 10px 24px; background-color: #e9ecef; color: #495057; border: 1px solid #ced4da; border-bottom: none; border-radius: 8px 8px 0 0; font-weight: bold; font-size: 14px; text-decoration: none; cursor: pointer; transition: background 0.2s; white-space: nowrap; outline: none; }
+        .excel-tab.active-blue { background-color: white; color: #3b5bdb; border-top: 3px solid #3b5bdb; font-weight: 900; }
+        .excel-tab:hover:not(.active-blue) { background-color: #f8f9fa; }
+
         .status-pending { background: #dbeafe; color: #1e40af; }
         .status-folded { background: #d1fae5; color: #065f46; }
         .status-voided { background: #fee2e2; color: #991b1b; }
-        .sig-img { max-height: 48px; max-width: 120px; background: #fff; border: 1px solid #dee2e6; border-radius: 4px; }
-        @media (min-width: 900px) {
-            #recordList { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
-        }
+
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
     </style>
 </head>
-<body class="p-3 md:p-6 pb-24">
-    <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 bg-green-700 text-white px-5 py-3 rounded-full shadow-lg transition-opacity duration-300 opacity-0 pointer-events-none z-[2000] font-bold">已更新</div>
-
-    <div id="gateView" class="hidden max-w-lg mx-auto mt-16 card p-6 text-center">
-        <h1 class="text-2xl font-black text-gray-900 mb-3">洗滌登記後台</h1>
-        <p class="text-gray-700 font-bold leading-relaxed mb-6">請先開啟老闆後台，再從那裡進入。現場頁沒有這個入口。</p>
-        <a href="boss_admin.html" class="inline-block w-full py-3 bg-blue-600 text-white rounded-xl font-black">前往老闆後台</a>
+<body class="p-4 md:p-8">
+    <div id="toast" class="fixed top-5 right-5 bg-green-600 text-white px-6 py-3 rounded-lg shadow-lg transition-all duration-300 opacity-0 pointer-events-none z-[2000] font-bold flex items-center gap-2 transform translate-y-[-20px]">
+        <span>✅</span> <span id="toastMsg">資料已自動儲存更新！</span>
     </div>
 
-    <div id="appView" class="hidden max-w-[1100px] mx-auto">
-        <div class="flex justify-between items-start gap-3 mb-4 border-b pb-4">
-            <div>
-                <h1 class="text-3xl font-black text-gray-900 tracking-tight">洗滌登記後台</h1>
-                <p class="text-sm text-gray-500 font-bold mt-1">改錯單、作廢、恢復。已折疊的修改會同步扣回或加回布品登記。</p>
+    <div id="globalSigPreview" class="hidden fixed z-[9999] bg-white border-2 border-blue-400 shadow-2xl rounded-lg p-2">
+        <img id="globalSigImg" src="" class="max-w-[250px] max-h-[150px] bg-white" alt="簽名">
+        <div class="text-center text-xs text-gray-400 mt-1 font-bold">點擊空白處關閉</div>
+    </div>
+
+    <div id="gateView" class="hidden max-w-lg mx-auto mt-16 bg-white rounded-2xl shadow-sm border border-gray-200 p-6 text-center">
+        <h1 class="text-2xl font-black text-gray-900 mb-3">洗滌登記後台</h1>
+        <p class="text-gray-700 font-bold leading-relaxed mb-6">請先開啟老闆後台，再從那裡進入。現場頁沒有這個入口。</p>
+        <a href="boss_admin.html" class="inline-block w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-black shadow-sm">前往老闆後台</a>
+    </div>
+
+    <div id="appView" class="hidden max-w-[1400px] mx-auto">
+        <div class="flex justify-between items-end mb-6 border-b pb-4 relative z-50 gap-4 flex-wrap">
+            <div class="flex items-center gap-6 flex-wrap">
+                <h1 class="text-3xl font-black text-gray-900 tracking-tight">老闆專屬後台</h1>
+                <p class="text-sm text-gray-500 font-bold mt-1">現場頁：<a href="index.html" class="text-blue-700 underline">布品登記</a>、<a href="wash.html" class="text-blue-700 underline">洗滌登記</a>、<a href="wash-fold.html" class="text-blue-700 underline">折疊</a>。改錯單在這頁。</p>
             </div>
-            <a href="boss_admin.html" class="shrink-0 bg-gray-800 text-white px-3 py-2 rounded-xl font-bold text-sm">老闆後台</a>
         </div>
         <p id="mockBanner" class="hidden mb-4 text-sm font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded-lg px-3 py-2">練習模式：資料只在這台裝置，不會寫進正式資料庫。</p>
         <p id="banner" class="hidden mb-4 text-sm font-bold text-red-800 bg-red-100 border border-red-300 rounded-lg px-3 py-2"></p>
 
-        <div class="card p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <label class="text-sm font-bold text-gray-600">開始日期
-                <input id="fltStart" type="date" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()">
-            </label>
-            <label class="text-sm font-bold text-gray-600">結束日期
-                <input id="fltEnd" type="date" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()">
-            </label>
-            <label class="text-sm font-bold text-gray-600">飯店
-                <select id="fltHotel" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()"></select>
-            </label>
-            <label class="text-sm font-bold text-gray-600">部門
-                <select id="fltDept" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()"></select>
-            </label>
-            <label class="text-sm font-bold text-gray-600">狀態
-                <select id="fltStatus" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()">
-                    <option value="">全部</option>
-                    <option value="待折疊">待折疊</option>
-                    <option value="已折疊">已折疊</option>
-                    <option value="已作廢">已作廢</option>
-                </select>
-            </label>
-            <label class="text-sm font-bold text-gray-600">操作人
-                <input id="actorName" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" value="老闆" maxlength="20">
-            </label>
-        </div>
-        <p class="text-sm font-bold text-gray-500 mb-3">共 <span id="recordCount" class="text-blue-600">0</span> 筆，新到舊</p>
-        <div id="recordList" class="space-y-3"></div>
-    </div>
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col h-[calc(100vh-180px)]">
+            <div class="p-4 border-b border-gray-100 flex justify-between items-center bg-white z-50 flex-wrap gap-4">
+                <div class="flex items-center gap-4 flex-wrap">
+                    <span class="text-gray-500 font-bold text-sm hidden sm:inline">單據區間</span>
+                    <div class="flex items-center gap-2 border-2 border-blue-400 text-blue-600 rounded-full px-4 py-1.5 font-bold text-sm bg-blue-50/30">
+                        <input type="date" id="fltStart" class="bg-transparent outline-none w-[110px] cursor-pointer" onchange="render()">
+                        <span>-</span>
+                        <input type="date" id="fltEnd" class="bg-transparent outline-none w-[110px] cursor-pointer" onchange="render()">
+                    </div>
+                    <div class="flex items-center gap-1 border border-blue-300 rounded-lg px-3 py-1 bg-white">
+                        <span class="text-xs font-bold text-blue-600">🏨 飯店:</span>
+                        <select id="fltHotelBar" class="outline-none text-sm font-bold text-gray-700 w-28 bg-transparent" onchange="syncHotelFilter(this.value)"></select>
+                    </div>
+                    <div class="flex items-center gap-1 border border-blue-300 rounded-lg px-3 py-1 bg-white">
+                        <span class="text-xs font-bold text-blue-600">部門:</span>
+                        <select id="fltDept" class="outline-none text-sm font-bold text-gray-700 w-24 bg-transparent" onchange="render()"></select>
+                    </div>
+                    <div class="flex items-center gap-1 border border-blue-300 rounded-lg px-3 py-1 bg-white">
+                        <span class="text-xs font-bold text-blue-600">操作人:</span>
+                        <input id="actorName" class="outline-none text-sm font-bold text-gray-700 w-20" value="老闆" maxlength="20">
+                    </div>
+                    <span class="text-gray-500 font-medium text-sm">共 <span id="recordCount" class="font-bold text-blue-600">0</span> 筆單據</span>
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="render()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2 rounded-lg transition-colors text-sm shadow-sm">重新整理</button>
+                </div>
+            </div>
 
-    <div id="editModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-end sm:items-center justify-center p-3">
-        <div class="bg-white rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-4">
-            <h2 class="text-xl font-black mb-3">修改洗滌單</h2>
-            <label class="block text-sm font-bold text-gray-600 mb-2">飯店
-                <select id="editHotel" class="mt-1 w-full border rounded-lg px-3 py-3 font-bold" onchange="editHotelChanged()"></select>
-            </label>
-            <label class="block text-sm font-bold text-gray-600 mb-2">部門
-                <select id="editDept" class="mt-1 w-full border rounded-lg px-3 py-3 font-bold"></select>
-            </label>
-            <div id="editItems" class="space-y-2 my-3"></div>
-            <button type="button" onclick="addEditItem()" class="w-full py-2 mb-3 bg-blue-50 text-blue-800 rounded-lg font-bold">新增品項</button>
-            <div class="flex gap-2">
-                <button type="button" onclick="closeEdit()" class="flex-1 py-3 bg-gray-200 rounded-xl font-bold">取消</button>
-                <button type="button" onclick="previewEdit()" class="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black">下一步</button>
+            <div class="flex-1 overflow-auto bg-white relative">
+                <table class="modern-table table-blue min-w-[1100px]">
+                    <thead>
+                        <tr>
+                            <th class="w-32"><div class="text-xs text-blue-200 mb-1 font-normal">洗滌日期</div>單據日期</th>
+                            <th class="w-40"><div class="text-xs text-blue-200 mb-1 font-normal">對象</div><select id="fltHotel" class="header-select w-full" onchange="syncHotelFilter(this.value)"><option value="">飯店/部門 ▾</option></select></th>
+                            <th class="w-56"><div class="text-xs text-blue-200 mb-1 font-normal">項目</div>品項與數量</th>
+                            <th class="w-28 text-center"><div class="text-xs text-blue-200 mb-1 font-normal">狀態</div>
+                                <select id="fltStatus" class="header-select w-full" onchange="render()">
+                                    <option value="">全部 ▾</option>
+                                    <option value="待折疊">待折疊</option>
+                                    <option value="已折疊">已折疊</option>
+                                    <option value="已作廢">已作廢</option>
+                                </select>
+                            </th>
+                            <th class="w-28 text-center">洗滌簽名</th>
+                            <th class="w-40">折疊時間</th>
+                            <th class="w-28 text-center">折疊簽名</th>
+                            <th class="w-56 text-center text-red-200 font-bold">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="recordList">
+                        <tr class="main-row"><td colspan="8" class="py-20 text-center"><span class="text-gray-500 font-medium">正在載入洗滌單…</span></td></tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
 
-    <div id="reasonModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center p-3">
-        <div class="bg-white rounded-2xl w-full max-w-md p-4">
-            <h2 id="reasonTitle" class="text-xl font-black mb-3">原因</h2>
-            <textarea id="reasonText" class="w-full border rounded-lg p-3 font-bold min-h-[90px]" placeholder="請填原因"></textarea>
-            <div class="flex gap-2 mt-3">
-                <button type="button" onclick="closeReason()" class="flex-1 py-3 bg-gray-200 rounded-xl font-bold">取消</button>
-                <button type="button" onclick="previewReasonAction()" class="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black">下一步</button>
+    <div class="excel-bottom-bar">
+        <a href="boss_admin.html" class="excel-tab">👑 盤點明細後台</a>
+        <a href="boss_admin.html" class="excel-tab">📦 物流查帳後台</a>
+        <a href="boss_admin.html" class="excel-tab">🧺 特處</a>
+        <a href="wash-admin.html" class="excel-tab active-blue">🧺 洗滌登記後台</a>
+    </div>
+
+    <div id="editModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center backdrop-blur-sm p-3">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl border border-gray-100 flex flex-col max-h-[90vh]">
+            <div class="bg-blue-600 p-4 rounded-t-2xl text-white font-black text-xl flex justify-between items-center">
+                <span>修改洗滌單</span>
+                <button type="button" onclick="closeEdit()" class="hover:bg-blue-700 p-1 rounded">✖</button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-1">
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                    <div>
+                        <label class="block text-gray-700 font-bold mb-1 text-sm">飯店</label>
+                        <select id="editHotel" class="w-full border border-gray-300 p-2 rounded-lg font-bold focus:border-blue-500 outline-none" onchange="editHotelChanged()"></select>
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 font-bold mb-1 text-sm">部門</label>
+                        <select id="editDept" class="w-full border border-gray-300 p-2 rounded-lg font-bold focus:border-blue-500 outline-none"></select>
+                    </div>
+                </div>
+                <div class="border-t border-gray-200 pt-4 mt-4">
+                    <div class="flex justify-between items-center mb-3">
+                        <label class="block text-gray-700 font-black text-lg">品項與數量</label>
+                        <button type="button" onclick="addEditItem()" class="bg-blue-100 text-blue-700 px-3 py-1 rounded shadow-sm font-bold text-sm hover:bg-blue-200 border border-blue-200">➕ 新增一列</button>
+                    </div>
+                    <div id="editItems" class="space-y-2"></div>
+                </div>
+            </div>
+            <div class="p-4 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-2xl">
+                <button type="button" onclick="closeEdit()" class="px-5 py-2.5 bg-gray-200 text-gray-700 rounded-lg font-bold shadow-sm hover:bg-gray-300">取消</button>
+                <button type="button" onclick="previewEdit()" class="px-5 py-2.5 bg-blue-600 text-white rounded-lg font-bold shadow-md hover:bg-blue-700">下一步</button>
             </div>
         </div>
     </div>
 
-    <div id="confirmModal" class="hidden fixed inset-0 bg-black/60 z-[11000] flex items-center justify-center p-3">
-        <div class="bg-white rounded-2xl w-full max-w-lg p-4 max-h-[92vh] overflow-y-auto">
-            <h2 class="text-xl font-black mb-3">請確認這次會改什麼</h2>
-            <pre id="confirmText" class="whitespace-pre-wrap text-sm font-bold text-gray-800 bg-gray-50 rounded-xl p-3 mb-4"></pre>
-            <div class="flex gap-2">
-                <button type="button" onclick="closeConfirm()" class="flex-1 py-3 bg-gray-200 rounded-xl font-bold">取消</button>
-                <button type="button" id="confirmBtn" onclick="commitPlan()" class="flex-1 py-3 bg-red-600 text-white rounded-xl font-black">確定執行</button>
+    <div id="reasonModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center backdrop-blur-sm p-3">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-gray-100">
+            <h3 id="reasonTitle" class="text-xl font-black text-gray-800 mb-4 border-b pb-2">原因</h3>
+            <textarea id="reasonText" class="w-full border border-gray-300 rounded-lg p-3 font-bold min-h-[90px] outline-none focus:border-blue-500" placeholder="請填原因"></textarea>
+            <div class="flex justify-end gap-3 mt-4">
+                <button type="button" onclick="closeReason()" class="px-5 py-2.5 bg-gray-200 text-gray-700 rounded-lg font-bold shadow-sm hover:bg-gray-300">取消</button>
+                <button type="button" onclick="previewReasonAction()" class="px-5 py-2.5 bg-blue-600 text-white rounded-lg font-bold shadow-md hover:bg-blue-700">下一步</button>
             </div>
         </div>
     </div>
 
-    <div id="auditModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center p-3">
-        <div class="bg-white rounded-2xl w-full max-w-lg p-4 max-h-[92vh] overflow-y-auto">
-            <h2 class="text-xl font-black mb-3">修改紀錄</h2>
-            <div id="auditBody" class="space-y-3"></div>
-            <button type="button" onclick="closeAudit()" class="w-full mt-4 py-3 bg-gray-200 rounded-xl font-bold">關閉</button>
+    <div id="confirmModal" class="hidden fixed inset-0 bg-black/60 z-[11000] flex items-center justify-center backdrop-blur-sm p-3">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-lg w-full border border-gray-100">
+            <h3 class="text-xl font-black text-gray-800 mb-4 border-b pb-2">請確認這次會改什麼</h3>
+            <pre id="confirmText" class="whitespace-pre-wrap text-sm font-bold text-gray-700 leading-relaxed mb-4"></pre>
+            <div class="flex justify-end gap-3 mt-4">
+                <button type="button" onclick="closeConfirm()" class="px-5 py-2.5 bg-gray-200 text-gray-700 rounded-lg font-bold shadow-sm hover:bg-gray-300">取消</button>
+                <button type="button" id="confirmBtn" onclick="commitPlan()" class="px-5 py-2.5 bg-blue-600 text-white rounded-lg font-bold shadow-md hover:bg-blue-700">確定</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="auditModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center backdrop-blur-sm p-3">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl border border-gray-100 flex flex-col max-h-[90vh]">
+            <div class="bg-gray-800 p-4 rounded-t-2xl text-white font-black text-xl flex justify-between items-center">
+                <span>修改紀錄</span>
+                <button type="button" onclick="closeAudit()" class="hover:bg-gray-700 p-1 rounded">✖</button>
+            </div>
+            <div id="auditBody" class="p-6 overflow-y-auto space-y-3 flex-1"></div>
+            <div class="p-4 border-t border-gray-100 flex justify-end bg-gray-50 rounded-b-2xl">
+                <button type="button" onclick="closeAudit()" class="px-5 py-2.5 bg-gray-200 text-gray-700 rounded-lg font-bold shadow-sm hover:bg-gray-300">關閉</button>
+            </div>
         </div>
     </div>
 
@@ -164,10 +246,10 @@
             return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
         }
         function toast(text) {
-            const el = document.getElementById('toast');
-            el.textContent = text;
-            el.classList.remove('opacity-0');
-            setTimeout(() => el.classList.add('opacity-0'), 2500);
+            document.getElementById('toastMsg').innerText = text;
+            const toastEl = document.getElementById('toast');
+            toastEl.classList.remove('opacity-0', 'translate-y-[-20px]');
+            setTimeout(() => toastEl.classList.add('opacity-0', 'translate-y-[-20px]'), 2500);
         }
         function showBanner(text) {
             const el = document.getElementById('banner');
@@ -228,13 +310,23 @@
             const hotels = [...new Set(docs.map(row => row.baseName).filter(Boolean))];
             const depts = [...new Set(docs.map(row => row.department).filter(Boolean))];
             const hotelSel = document.getElementById('fltHotel');
+            const hotelBar = document.getElementById('fltHotelBar');
             const deptSel = document.getElementById('fltDept');
-            const hotelVal = hotelSel.value;
+            const hotelVal = hotelSel.value || hotelBar.value;
             const deptVal = deptSel.value;
-            hotelSel.innerHTML = `<option value="">全部</option>` + hotels.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+            const hotelOptions = hotels.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+            hotelSel.innerHTML = `<option value="">飯店/部門 ▾</option>` + hotelOptions;
+            hotelBar.innerHTML = `<option value="">全部</option>` + hotelOptions;
             deptSel.innerHTML = `<option value="">全部</option>` + depts.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
-            hotelSel.value = hotels.includes(hotelVal) ? hotelVal : '';
+            const nextHotel = hotels.includes(hotelVal) ? hotelVal : '';
+            hotelSel.value = nextHotel;
+            hotelBar.value = nextHotel;
             deptSel.value = depts.includes(deptVal) ? deptVal : '';
+        }
+        window.syncHotelFilter = function(value) {
+            document.getElementById('fltHotel').value = value;
+            document.getElementById('fltHotelBar').value = value;
+            render();
         }
 
         function statusClass(status) {
@@ -245,10 +337,24 @@
         function itemsText(record) {
             return (record.items || []).map(line => `${esc(line.item)} × ${esc(line.qty)}`).join('、') || '無品項';
         }
-        function sigLink(url, label) {
-            if (!url) return `<span class="text-gray-400 font-bold">${label}：無</span>`;
-            return `<a href="${esc(url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-2 text-blue-700 font-black"><img src="${esc(url)}" alt="${esc(label)}" class="sig-img">${esc(label)}</a>`;
+        function sigButton(url, kind) {
+            if (!url) return `<span class="text-xs text-gray-400 font-bold">未簽名</span>`;
+            const color = kind === 'fold'
+                ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
+                : 'bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100';
+            return `<button type="button" data-sig="${esc(url)}" class="text-xs ${color} px-3 py-1.5 rounded shadow-sm border font-bold">👁️ 查看</button>`;
         }
+        window.toggleSigPreview = function(url) {
+            const box = document.getElementById('globalSigPreview');
+            document.getElementById('globalSigImg').src = url;
+            box.classList.remove('hidden');
+            box.style.left = '50%';
+            box.style.top = '20%';
+            box.style.transform = 'translateX(-50%)';
+        };
+        document.getElementById('globalSigPreview').onclick = () => {
+            document.getElementById('globalSigPreview').classList.add('hidden');
+        };
 
         window.render = function() {
             fillFilters();
@@ -262,43 +368,42 @@
             document.getElementById('recordCount').textContent = String(rows.length);
             const host = document.getElementById('recordList');
             if (!rows.length) {
-                host.innerHTML = '<p class="text-gray-500 font-bold py-10 text-center">這個條件沒有洗滌單</p>';
+                host.innerHTML = `<tr class="main-row"><td colspan="8" class="p-16 text-center text-gray-500 font-bold">沒有符合紀錄</td></tr>`;
                 return;
             }
             host.innerHTML = rows.map(record => {
                 const actions = [];
                 if (record.status === WASH_STATUS_PENDING) {
-                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black whitespace-nowrap">修改</button>`);
-                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black whitespace-nowrap">作廢</button>`);
+                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="text-xs bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-blue-100">修改</button>`);
+                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="text-xs bg-red-50 text-red-500 border border-red-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-red-100">作廢</button>`);
                 } else if (record.status === WASH_STATUS_FOLDED) {
-                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black whitespace-nowrap">修改</button>`);
-                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="flex-1 py-3 px-2 rounded-xl bg-amber-500 text-white font-black whitespace-nowrap text-sm">退回待折疊</button>`);
-                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black whitespace-nowrap">作廢</button>`);
+                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="text-xs bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-blue-100">修改</button>`);
+                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">退回待折疊</button>`);
+                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="text-xs bg-red-50 text-red-500 border border-red-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-red-100">作廢</button>`);
                 } else if (record.status === WASH_STATUS_VOIDED) {
-                    actions.push(`<button type="button" data-restore="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white font-black whitespace-nowrap">恢復</button>`);
+                    actions.push(`<button type="button" data-restore="${esc(record.id)}" class="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-emerald-100">恢復</button>`);
                 }
-                actions.push(`<button type="button" data-audit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-gray-100 text-gray-800 font-black whitespace-nowrap">紀錄</button>`);
-                return `<article class="card p-4">
-                    <div class="flex justify-between gap-2 items-start">
-                        <div>
-                            <h2 class="text-2xl font-black text-gray-900">${esc(record.baseName)} <span class="text-lg text-gray-600">${esc(record.department)}</span></h2>
-                            <p class="text-sm font-bold text-gray-500 mt-1">洗滌 ${esc(formatTaipeiStamp(record.washSignedAt) || record.washDate || '')}</p>
-                        </div>
-                        <span class="px-3 py-1 rounded-full text-sm font-black ${statusClass(record.status)}">${esc(record.status)}</span>
-                    </div>
-                    <p class="mt-3 font-black text-gray-800">${itemsText(record)}</p>
-                    <div class="mt-3 flex flex-col gap-2">${sigLink(record.washSignature, '洗滌簽名')}</div>
-                    <p class="mt-2 text-sm font-bold text-gray-600">折疊 ${esc(formatTaipeiStamp(record.foldSignedAt) || record.foldDate || '尚未折疊')}　折疊日 ${esc(record.foldDate || '—')}</p>
-                    <div class="mt-2">${record.status === WASH_STATUS_FOLDED || record.foldSignature ? sigLink(record.foldSignature, '折疊簽名') : ''}</div>
-                    ${record.voidReason ? `<p class="mt-2 text-sm font-bold text-red-700">作廢原因：${esc(record.voidReason)}</p>` : ''}
-                    <div class="mt-3 flex flex-wrap gap-2">${actions.join('')}</div>
-                </article>`;
+                actions.push(`<button type="button" data-audit="${esc(record.id)}" class="text-xs bg-gray-50 text-gray-700 border border-gray-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-gray-100">紀錄</button>`);
+                return `<tr class="main-row">
+                    <td class="text-center font-bold">${esc(record.washDate || String(record.washSignedAt || '').slice(0, 10))}<div class="text-xs text-gray-400 font-normal">${esc(formatTaipeiStamp(record.washSignedAt) || '')}</div></td>
+                    <td class="font-bold text-gray-800">${esc(record.baseName)} ${esc(record.department)}</td>
+                    <td class="text-blue-700 font-bold">${itemsText(record)}${record.voidReason ? `<div class="text-xs text-red-600 font-bold mt-1">作廢：${esc(record.voidReason)}</div>` : ''}</td>
+                    <td class="text-center"><span class="px-2 py-1 rounded text-xs font-black ${statusClass(record.status)}">${esc(record.status)}</span></td>
+                    <td class="text-center"><div class="sig-container">${sigButton(record.washSignature, 'wash')}</div></td>
+                    <td class="font-bold text-gray-600">${esc(formatTaipeiStamp(record.foldSignedAt) || '尚未折疊')}<div class="text-xs text-gray-400 font-normal">折疊日 ${esc(record.foldDate || '—')}</div></td>
+                    <td class="text-center"><div class="sig-container">${record.foldSignature ? sigButton(record.foldSignature, 'fold') : '<span class="text-xs text-gray-400 font-bold">未簽名</span>'}</div></td>
+                    <td class="text-center"><div class="flex justify-center items-center gap-2 flex-wrap">${actions.join('')}</div></td>
+                </tr>`;
             }).join('');
             host.querySelectorAll('[data-edit]').forEach(btn => btn.onclick = () => openEdit(btn.dataset.edit));
             host.querySelectorAll('[data-void]').forEach(btn => btn.onclick = () => openReason('void', btn.dataset.void));
             host.querySelectorAll('[data-undo]').forEach(btn => btn.onclick = () => openReason('undo', btn.dataset.undo));
             host.querySelectorAll('[data-restore]').forEach(btn => btn.onclick = () => openReason('restore', btn.dataset.restore));
             host.querySelectorAll('[data-audit]').forEach(btn => btn.onclick = () => openAudit(btn.dataset.audit));
+            host.querySelectorAll('[data-sig]').forEach(btn => btn.onclick = event => {
+                event.stopPropagation();
+                window.toggleSigPreview(btn.dataset.sig);
+            });
         };
 
         function currentRecord(id) {
@@ -317,11 +422,11 @@
             const host = document.getElementById('editItems');
             host.innerHTML = (items || []).map((line, index) => `
                 <div class="flex gap-2 items-center">
-                    <select data-edit-item="${index}" class="flex-1 border rounded-lg px-2 py-3 font-bold">
+                    <select data-edit-item="${index}" class="flex-1 border border-gray-300 rounded-lg px-2 py-2 font-bold">
                         ${WASH_ITEMS.map(item => `<option value="${esc(item)}" ${item === line.item ? 'selected' : ''}>${esc(item)}</option>`).join('')}
                     </select>
-                    <input data-edit-qty="${index}" class="w-20 border rounded-lg px-2 py-3 font-black text-center" inputmode="numeric" value="${esc(line.qty)}">
-                    <button type="button" data-remove-item="${index}" class="px-3 py-3 bg-red-50 text-red-700 rounded-lg font-black">刪</button>
+                    <input data-edit-qty="${index}" class="w-20 border border-gray-300 rounded-lg px-2 py-2 font-black text-center" inputmode="numeric" value="${esc(line.qty)}">
+                    <button type="button" data-remove-item="${index}" class="px-3 py-2 bg-red-50 text-red-500 border border-red-200 rounded shadow-sm font-bold">刪除</button>
                 </div>`).join('');
             host.querySelectorAll('[data-remove-item]').forEach(btn => {
                 btn.onclick = () => {
@@ -521,7 +626,7 @@
             } finally {
                 saving = false;
                 btn.disabled = false;
-                btn.textContent = '確定執行';
+                btn.textContent = '確定';
             }
         };
 
