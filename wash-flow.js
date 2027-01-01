@@ -1,6 +1,10 @@
 // 折疊頁卡片：待折疊依洗滌時間由舊到新；已完成可另開來看。
 
-import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js';
+import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js';
+
+export function isActiveWashRecord(record) {
+    return !!record && !record.deleted && record.status !== WASH_STATUS_VOIDED;
+}
 
 export function washSortKey(record) {
     return String(record?.washSignedAt || record?.createdAt || '');
@@ -9,7 +13,7 @@ export function washSortKey(record) {
 export function pendingFoldCards(records, query = '') {
     const needle = String(query || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
     return (records || [])
-        .filter(record => record && !record.deleted && record.status === WASH_STATUS_PENDING)
+        .filter(record => isActiveWashRecord(record) && record.status === WASH_STATUS_PENDING)
         .filter(record => {
             if (!needle) return true;
             const hay = `${record.baseName || ''} ${record.department || ''} ${record.hotel || ''} ${(record.items || []).map(line => line.item).join(' ')}`
@@ -23,7 +27,7 @@ export function pendingFoldCards(records, query = '') {
 export function foldedHistoryCards(records, query = '') {
     const needle = String(query || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
     return (records || [])
-        .filter(record => record && !record.deleted && record.status === WASH_STATUS_FOLDED)
+        .filter(record => isActiveWashRecord(record) && record.status === WASH_STATUS_FOLDED)
         .filter(record => {
             if (!needle) return true;
             const hay = `${record.baseName || ''} ${record.department || ''} ${record.hotel || ''}`

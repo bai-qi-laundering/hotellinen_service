@@ -8,6 +8,7 @@ const rows = [
     { id: 'old', status: WASH_STATUS_PENDING, baseName: '驛館', department: '房務', washSignedAt: '2026-12-30T09:10:00+08:00', items: [{ item: '羽毛被', qty: 4 }] },
     { id: 'mid', status: WASH_STATUS_PENDING, baseName: '日航', department: '房務', washSignedAt: '2026-12-31T14:20:00+08:00', items: [{ item: '毛毯', qty: 2 }] },
     { id: 'done', status: WASH_STATUS_FOLDED, baseName: '文七', department: '房務', washSignedAt: '2026-12-29T11:00:00+08:00', foldSignedAt: '2026-12-29T16:40:00+08:00', items: [{ item: '窗簾', qty: 1 }] },
+    { id: 'voided', status: '已作廢', deleted: true, baseName: '好六', department: '房務', washSignedAt: '2027-01-01T09:00:00+08:00', items: [{ item: '涼被', qty: 1 }] },
 ];
 
 test('pending fold cards are oldest wash time first', () => {
@@ -22,6 +23,11 @@ test('folded cards stay off the pending list and history is newest first', () =>
 test('search matches hotel, department, or item', () => {
     assert.deepEqual(pendingFoldCards(rows, '羽毛被').map(row => row.id), ['old']);
     assert.deepEqual(pendingFoldCards(rows, '日航').map(row => row.id), ['mid']);
+});
+
+test('voided cards stay off pending and history lists', () => {
+    assert.equal(pendingFoldCards(rows).some(row => row.id === 'voided'), false);
+    assert.equal(foldedHistoryCards(rows).some(row => row.id === 'voided'), false);
 });
 
 test('a wash record starts as 待折疊', () => {

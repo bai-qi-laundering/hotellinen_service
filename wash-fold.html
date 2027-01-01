@@ -68,9 +68,9 @@
     </div>
 
     <script type="module">
-        import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js?v=20270101-wash';
-        import { pendingFoldCards, foldedHistoryCards } from './wash-flow.js?v=20270101-wash';
-        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-wash';
+        import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js?v=20270101-wash-admin';
+        import { pendingFoldCards, foldedHistoryCards } from './wash-flow.js?v=20270101-wash-admin';
+        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-wash-admin';
         import { setupWashPad, washSignaturePath } from './wash-sign.js?v=20270101-wash';
         import { taipeiParts, formatTaipeiStamp } from './special-time.js?v=20261027-inventory';
 
@@ -134,6 +134,7 @@
                 { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [{ item: '毛毯', qty: 2 }, { item: '床裙', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING },
                 { id: 'wash-new', baseName: '好六', department: '房務', hotel: '好六 房務', items: [{ item: '涼被', qty: 6 }], washSignature: fakeSig, washSignedAt: '2027-01-01T08:05:00+08:00', washDate: '2027-01-01', status: WASH_STATUS_PENDING },
                 { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:40:00+08:00', foldDate: '2026-12-29' },
+                { id: 'wash-void', baseName: '承億', department: '房務', hotel: '承億 房務', items: [{ item: '浴簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-28T10:00:00+08:00', washDate: '2026-12-28', status: WASH_STATUS_VOIDED, deleted: true, previousStatus: WASH_STATUS_PENDING },
             ];
             writeMock(seeded);
             return seeded;
@@ -204,6 +205,7 @@
             if (!pad?.hasInk()) return showMessage('請先在空白處簽名喔！');
             const record = docs.find(row => row.id === activeId);
             if (!record) return showMessage('找不到這張洗滌單');
+            if (record.status === WASH_STATUS_VOIDED || record.deleted) return showMessage('這張單已作廢，不能折疊');
             saving = true;
             const btn = document.getElementById('signConfirmBtn');
             btn.disabled = true;
@@ -236,6 +238,7 @@
                         const washSnap = await tx.get(washRef);
                         if (!washSnap.exists()) throw new Error('這張洗滌單已不存在');
                         const wash = { id: washSnap.id, ...washSnap.data() };
+                        if (wash.status === WASH_STATUS_VOIDED || wash.deleted) throw new Error('這張單已作廢，不能折疊');
                         const preview = applyFoldWriteback({
                             wash,
                             inventoryById: new Map(),

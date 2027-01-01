@@ -85,3 +85,12 @@ test('fold still requires a signature', () => {
         wash, foldSignedAt: 't', foldDate: '2027-01-01',
     }), /簽名/);
 });
+
+test('a voided wash card cannot be folded', () => {
+    assert.throws(() => applyFoldWriteback({
+        wash: { ...wash, status: '已作廢' },
+        foldSignature: 'sig',
+        foldSignedAt: 't',
+        foldDate: '2027-01-01',
+    }), /作廢/);
+});

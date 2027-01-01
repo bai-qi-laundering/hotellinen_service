@@ -2,7 +2,7 @@
 // 不加 doubleCount（複點數量）。同一張洗滌單用 washSourceIds 防止連點重複加總。
 
 import { inventoryDocId } from './special-inventory.js';
-import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js';
+import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js';
 
 export { inventoryDocId };
 
@@ -73,6 +73,7 @@ export function applyFoldWriteback({ wash, inventoryById = new Map(), foldSignat
     if (wash.status === WASH_STATUS_FOLDED) {
         return { alreadyDone: true, washPatch: null, inventoryWrites: [] };
     }
+    if (wash.status === WASH_STATUS_VOIDED || wash.deleted) throw new Error('這張單已作廢');
     if (wash.status !== WASH_STATUS_PENDING) throw new Error('這張單不是待折疊');
     if (!foldSignature) throw new Error('請先簽名');
     if (!foldSignedAt) throw new Error('缺少折疊時間');
@@ -100,4 +101,214 @@ export function applyFoldWriteback({ wash, inventoryById = new Map(), foldSignat
         },
         inventoryWrites,
     };
+}
+
+function cloneInventory(existing) {
+    return existing ? { ...existing, washSourceIds: [...(existing.washSourceIds || [])] } : null;
+}
+
+function inventoryLineIds(record) {
+    const date = String(record?.foldDate || '').trim();
+    const hotel = String(record?.hotel || '').trim();
+    const ids = [];
+    for (const line of record?.items || []) {
+        const item = String(line?.item || '').trim();
+        const qty = Number(line?.qty);
+        if (!date || !hotel || !item || !Number.isFinite(qty) || qty <= 0) continue;
+        ids.push(inventoryDocId(date, hotel, item));
+    }
+    return ids;
+}
+
+export function washInventoryDocIds(record) {
+    return [...new Set(inventoryLineIds(record))];
+}
+
+export function subtractWashInventoryRecord(existing, { sourceId, qty, item, date, hotel } = {}) {
+    const id = inventoryDocId(date, hotel, item);
+    if (!existing) {
+        return {
+            id,
+            data: null,
+            skipped: true,
+            alreadyReversed: false,
+            clamped: false,
+            before: 0,
+            after: 0,
+            warning: `找不到布品登記 ${date} ${hotel} ${item}，沒有扣回數量`,
+        };
+    }
+    const known = new Set(existing.washSourceIds || []);
+    const before = qtyNumber(existing.count);
+    if (!known.has(sourceId)) {
+        return {
+            id,
+            data: cloneInventory(existing),
+            skipped: true,
+            alreadyReversed: true,
+            clamped: false,
+            before,
+            after: before,
+            warning: '',
+        };
+    }
+    const raw = before - Number(qty);
+    const clamped = raw < 0;
+    const after = Math.max(0, raw);
+    known.delete(sourceId);
+    const data = {
+        ...existing,
+        date: existing.date || date,
+        hotel: existing.hotel || hotel,
+        item: existing.item || item,
+        count: String(after),
+        washSourceIds: [...known],
+    };
+    return {
+        id,
+        data,
+        skipped: false,
+        alreadyReversed: false,
+        clamped,
+        before,
+        after,
+        warning: clamped ? `${hotel} ${item} 現場數量不足，已扣到 0（原 ${before}，應扣 ${qty}）` : '',
+    };
+}
+
+export function reverseWashWriteback({ wash, inventoryById = new Map() }) {
+    if (!wash) throw new Error('找不到這張洗滌單');
+    const sourceId = String(wash.id || '').trim();
+    const date = String(wash.foldDate || '').trim();
+    const hotel = String(wash.hotel || '').trim();
+    if (!sourceId) throw new Error('缺少洗滌單編號');
+    if (!date) throw new Error('缺少折疊日期');
+    if (!hotel) throw new Error('缺少盤點飯店名稱');
+    const writes = [];
+    const warnings = [];
+    const changes = [];
+    for (const line of wash.items || []) {
+        const item = String(line?.item || '').trim();
+        const qty = Number(line?.qty);
+        if (!item || !Number.isFinite(qty) || qty <= 0) continue;
+        const id = inventoryDocId(date, hotel, item);
+        const result = subtractWashInventoryRecord(inventoryById.get(id) || null, {
+            sourceId, qty, item, date, hotel,
+        });
+        if (result.warning) warnings.push(result.warning);
+        changes.push({
+            id,
+            date,
+            hotel,
+            item,
+            before: result.before,
+            after: result.after,
+            delta: result.after - result.before,
+            clamped: result.clamped,
+            skipped: result.skipped,
+            alreadyReversed: result.alreadyReversed,
+        });
+        if (result.data) writes.push({ id, alreadyApplied: result.alreadyReversed, data: result.data });
+    }
+    return { writes, warnings, changes };
+}
+
+function applyWritesToMap(inventoryById, writes) {
+    const next = new Map(inventoryById);
+    for (const write of writes) {
+        if (write?.data) next.set(write.id, write.data);
+    }
+    return next;
+}
+
+function addWashWriteback({ wash, inventoryById, signature, timestamp, date }) {
+    const incoming = buildWashInventoryWrites(wash, { date, signature, timestamp });
+    const writes = [];
+    const changes = [];
+    for (const record of incoming) {
+        const existing = inventoryById.get(record.id) || null;
+        const before = existing ? qtyNumber(existing.count) : 0;
+        const merged = mergeWashInventoryRecord(existing, record);
+        const { alreadyApplied, ...fields } = merged;
+        for (const key of Object.keys(fields)) {
+            if (fields[key] === undefined) delete fields[key];
+        }
+        const after = qtyNumber(fields.count);
+        writes.push({ id: record.id, alreadyApplied: !!alreadyApplied, data: fields });
+        changes.push({
+            id: record.id,
+            date: record.date,
+            hotel: record.hotel,
+            item: record.item,
+            before,
+            after,
+            delta: after - before,
+            clamped: false,
+            skipped: !!alreadyApplied,
+            alreadyApplied: !!alreadyApplied,
+        });
+    }
+    return { writes, changes };
+}
+
+export function moveWashWriteback({
+    oldWash, newWash, inventoryById = new Map(), signature, timestamp,
+} = {}) {
+    if (!oldWash) throw new Error('找不到這張洗滌單');
+    if (!newWash) throw new Error('缺少修改後的洗滌單');
+    const foldDate = String(oldWash.foldDate || newWash.foldDate || '').trim();
+    if (!foldDate) throw new Error('缺少折疊日期');
+    const reversed = reverseWashWriteback({ wash: { ...oldWash, foldDate }, inventoryById });
+    const afterReverse = applyWritesToMap(inventoryById, reversed.writes);
+    const added = addWashWriteback({
+        wash: { ...newWash, id: oldWash.id, foldDate },
+        inventoryById: afterReverse,
+        signature: signature || oldWash.foldSignature || 'admin',
+        timestamp: timestamp || oldWash.foldSignedAt || '',
+        date: foldDate,
+    });
+    const finalById = applyWritesToMap(afterReverse, added.writes);
+    const touched = new Set([
+        ...reversed.writes.map(write => write.id),
+        ...added.writes.map(write => write.id),
+    ]);
+    const writes = [...touched].map(id => ({
+        id,
+        data: finalById.get(id),
+        alreadyApplied: false,
+    })).filter(write => write.data);
+    const beforeById = new Map();
+    for (const id of touched) {
+        const existing = inventoryById.get(id);
+        beforeById.set(id, existing ? qtyNumber(existing.count) : 0);
+    }
+    const changes = [...touched].map(id => {
+        const data = finalById.get(id) || {};
+        const before = beforeById.get(id) || 0;
+        const after = data.count == null ? before : qtyNumber(data.count);
+        const reverseChange = reversed.changes.find(row => row.id === id);
+        return {
+            id,
+            date: data.date || reverseChange?.date || foldDate,
+            hotel: data.hotel || reverseChange?.hotel || '',
+            item: data.item || reverseChange?.item || '',
+            before,
+            after,
+            delta: after - before,
+            clamped: !!reverseChange?.clamped,
+        };
+    });
+    return {
+        writes,
+        changes,
+        warnings: reversed.warnings,
+        reverse: reversed,
+        add: added,
+    };
+}
+
+export function formatInventoryChange(change) {
+    const sign = change.delta > 0 ? `＋${change.delta}` : String(change.delta);
+    const clamp = change.clamped ? '（數量不足，已扣到 0）' : '';
+    return `${change.date}／${change.hotel}／${change.item}：現場數量 ${change.before} → ${change.after}（${sign}）${clamp}`;
 }

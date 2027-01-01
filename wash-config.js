@@ -26,7 +26,9 @@ export const WASH_ITEMS = [
 
 export const WASH_STATUS_PENDING = '待折疊';
 export const WASH_STATUS_FOLDED = '已折疊';
+export const WASH_STATUS_VOIDED = '已作廢';
 export const WASH_COLLECTION = 'wash_records';
+export const BOSS_ADMIN_SESSION_KEY = 'baiqi_boss_admin_session';
 
 // 部門名稱含這些字就當餐廳。餐飲部先收成餐飲，和盤點頁同一套。
 export const RESTAURANT_DEPT_MARKERS = ['餐廳', '西餐', '中餐', '法餐', '餐飲', '酒吧'];
