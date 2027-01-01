@@ -91,6 +91,11 @@ test('operator tick, rewash split, and rewash return keep the original qty', () 
     const folded = applyOperatorFold(start, { items: ['床單'], signature: 'op-sig', signedAt: '2027-01-01T10:00:00+08:00' });
     assert.equal(folded.status, WASH_STATUS_PARTIAL);
     assert.equal(folded.items[0].foldedQty, 2);
+    assert.equal(folded.items[0].operatorSignature, 'op-sig');
+    assert.equal(folded.items[0].operatorSignedAt, '2027-01-01T10:00:00+08:00');
+    assert.equal(folded.items[1].foldedQty || 0, 0);
+    const openColumns = foldBoardColumns([folded], '', '2027-01-01');
+    assert.deepEqual(openColumns[0].sections[0].rows.map(row => [row.item, row.kind, row.qty]), [['床單', 'folded', 2], ['枕頭', 'open', 1]]);
     const split = returnWashItem(folded, { item: '床單', qty: 1, reason: '髒污', at: '2027-01-01T11:00:00+08:00' });
     assert.equal(split.items[0].qty, 2);
     assert.equal(split.items[0].foldedQty, 1);

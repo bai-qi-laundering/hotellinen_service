@@ -8,10 +8,10 @@
     <link rel="icon" href="data:,">
     <script src="firebase-guard.js?v=20261212-guard"></script>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="wash-fold-theme.css?v=20270101-two-stage-b">
+    <link rel="stylesheet" href="wash-fold-theme.css?v=20270101-one-item">
     <style>
         body { touch-action: manipulation; }
-        #signModal, #returnModal { overflow-y: auto; }
+        #returnModal, #itemPopup { overflow-y: auto; }
     </style>
 </head>
 <body class="pb-10">
@@ -29,7 +29,7 @@
             <div class="flex items-end justify-between gap-2">
                 <div>
                     <h1 class="text-3xl font-black">折疊</h1>
-                    <p class="text-xs text-blue-100 font-bold">勾選後作業人簽名。整組折完，出貨人才能簽。</p>
+                    <p class="text-xs text-blue-100 font-bold">一項簽一項。整組折完，出貨人才能簽。</p>
                 </div>
                 <div class="flex flex-col gap-1 text-right">
                     <a href="wash.html" class="text-sm font-black text-white underline">洗滌登記</a>
@@ -41,26 +41,25 @@
                 <span class="sr-only">搜尋飯店或品項</span>
                 <input id="foldSearch" type="search" placeholder="搜尋飯店 / 部門 / 品項" class="w-full rounded-xl border border-blue-300 px-4 py-3 font-bold text-slate-800" oninput="render()">
             </label>
-            <div class="flex gap-2 mb-2">
-                <button type="button" id="historyToggle" onclick="toggleHistory()" class="flex-1 min-h-[44px] rounded-xl border-2 border-blue-200 bg-white font-black text-blue-900">查看已出貨</button>
-                <button type="button" id="operatorSignBtn" onclick="openOperatorSign()" class="flex-1 min-h-[44px] rounded-xl bg-white font-black text-blue-900" disabled>作業人簽名</button>
-            </div>
+            <button type="button" id="historyToggle" onclick="toggleHistory()" class="w-full mb-2 min-h-[44px] rounded-xl border-2 border-blue-200 bg-white font-black text-blue-900">查看已出貨</button>
         </header>
         <main class="px-3">
             <div id="cardScroller" class="day-scroller"></div>
         </main>
     </div>
 
-    <div id="signModal" class="hidden fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center p-3 z-[10000]" onclick="if(event.target === this) closeSign()">
-        <div class="p-4 w-full max-w-sm" onclick="event.stopPropagation()">
-            <h2 id="signTitle" class="text-lg font-black text-blue-900 mb-2">作業人簽名</h2>
-            <p id="signHint" class="text-sm font-bold text-slate-600 mb-3"></p>
-            <canvas id="signCanvas" class="sign-canvas"></canvas>
-            <button type="button" onclick="clearCanvas()" class="mt-2 text-sm text-red-600 font-bold">清除重寫</button>
-            <div class="mt-4 flex gap-2">
-                <button type="button" onclick="closeSign()" class="flex-1 py-4 bg-gray-200 text-gray-700 rounded-xl font-bold text-xl">取消</button>
-                <button type="button" id="signConfirmBtn" onclick="confirmSign()" class="flex-1 py-4 bg-blue-700 text-white rounded-xl font-bold text-xl">確認簽名</button>
+    <div id="itemPopup" class="hidden fixed inset-0 z-40 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target === this) closeSign()">
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl max-h-[94vh] overflow-y-auto p-4" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+            <h2 id="popupTitle" class="text-2xl font-black text-slate-900">作業人簽名</h2>
+            <p id="popupDate" class="text-slate-500 font-bold"></p>
+            <p id="popupHint" class="text-sm font-bold text-slate-600 mt-2"></p>
+            <div class="flex justify-between items-center mt-3">
+                <span class="font-black" id="signPadLabel">作業人簽名</span>
+                <button type="button" onclick="clearCanvas()" class="text-sm font-black text-red-600">清除</button>
             </div>
+            <canvas id="signCanvas" class="sign-canvas"></canvas>
+            <button type="button" id="signConfirmBtn" onclick="confirmSign()" class="w-full mt-3 py-4 rounded-xl bg-blue-700 text-white font-black text-lg">簽名完成</button>
+            <button type="button" onclick="closeSign()" class="w-full mt-3 py-3 rounded-xl bg-slate-200 font-black">取消</button>
         </div>
     </div>
 
@@ -116,8 +115,8 @@
         let signPad = null;
         let signMode = '';
         let shipKey = '';
+        let operatorTarget = null;
         let saving = false;
-        const picked = new Set();
         let returnTarget = null;
         let returnQty = 1;
         let returnReason = '';
@@ -171,7 +170,7 @@
         }
 
         function rowHtml(row, foldedView) {
-            const checked = row.kind === 'folded' || row.kind === 'shipped' || picked.has(row.key);
+            const checked = row.kind === 'folded' || row.kind === 'shipped';
             const tick = row.kind === 'rewash' ? '重' : (checked ? '✓' : '');
             const trail = [
                 `洗滌 ${formatTaipeiStamp(row.washSignedAt) || row.washDate}`,
@@ -180,7 +179,7 @@
             const badge = [row.note, row.kind === 'rewash' ? '重洗中' : ''].filter(Boolean).join(' · ');
             const canPick = !foldedView && row.kind === 'open';
             return `<div class="wash-item">
-                <button type="button" class="wash-row" data-kind="${esc(row.kind)}" data-picked="${picked.has(row.key) ? '1' : '0'}" data-row="${esc(row.key)}" ${canPick ? '' : 'disabled'}>
+                <button type="button" class="wash-row" data-kind="${esc(row.kind)}" data-row="${esc(row.key)}" data-wash="${esc(row.washId)}" data-item="${esc(row.item)}" ${canPick ? '' : 'disabled'}>
                     <span class="tick inline-flex items-center justify-center">${tick}</span>
                     <span class="min-w-0">
                         <span class="item-name">${esc(row.item)}*${esc(row.qty)}</span>
@@ -216,10 +215,6 @@
             const host = document.getElementById('cardScroller');
             const historyCount = foldBoardColumns(docs, query, taipeiToday(), { folded: true }).length;
             document.getElementById('historyToggle').textContent = historyOpen ? `收起已出貨（${historyCount}）` : `查看已出貨（${historyCount}）`;
-            const signBtn = document.getElementById('operatorSignBtn');
-            signBtn.classList.toggle('hidden', historyOpen);
-            signBtn.disabled = picked.size === 0;
-            signBtn.textContent = picked.size ? `作業人簽名（${picked.size}）` : '作業人簽名';
             if (!columns.length) {
                 host.innerHTML = `<p class="text-blue-900 font-bold py-10 text-center w-full">${historyOpen ? '目前沒有已出貨的折疊' : '目前沒有待折疊的洗滌單'}</p>`;
                 return;
@@ -229,12 +224,7 @@
                 ${column.sections.map(section => sectionHtml(section, historyOpen)).join('')}
             </article>`).join('');
             host.querySelectorAll('button.wash-row[data-row]').forEach(button => {
-                button.onclick = () => {
-                    const key = button.dataset.row;
-                    if (picked.has(key)) picked.delete(key);
-                    else picked.add(key);
-                    render();
-                };
+                button.onclick = () => openOperatorSign(button.dataset.wash, button.dataset.item);
             });
             host.querySelectorAll('[data-return]').forEach(button => {
                 button.onclick = () => openReturn(button.dataset.return, button.dataset.item);
@@ -248,27 +238,45 @@
         };
         window.toggleHistory = function() {
             historyOpen = !historyOpen;
-            picked.clear();
             render();
         };
 
-        function openPad(title, hint) {
-            document.getElementById('signTitle').textContent = title;
-            document.getElementById('signHint').textContent = hint;
-            document.getElementById('signModal').classList.remove('hidden');
+        function openPad(title, dateText, hint, confirmLabel, padLabel) {
+            document.getElementById('popupTitle').textContent = title;
+            document.getElementById('popupDate').textContent = dateText;
+            document.getElementById('popupHint').textContent = hint;
+            document.getElementById('signPadLabel').textContent = padLabel;
+            document.getElementById('signConfirmBtn').textContent = confirmLabel;
+            document.getElementById('itemPopup').classList.remove('hidden');
             requestAnimationFrame(() => { signPad = setupWashPad(document.getElementById('signCanvas')); });
         }
-        window.openOperatorSign = function() {
-            if (!picked.size) return showMessage('請先勾選要折疊的品項');
+        function openOperatorSign(washId, item) {
+            if (saving) return;
+            const record = docs.find(row => row.id === washId);
+            const line = record?.items?.find(row => row.item === item);
+            if (!record || !line) return showMessage('找不到這個品項');
+            operatorTarget = { washId, item };
             signMode = 'operator';
-            openPad('作業人簽名', '勾選的品項會記成作業人已折。這一步還不會寫進布品登記。');
-        };
+            shipKey = '';
+            openPad(
+                `${record.baseName}・${item}*${line.qty}`,
+                `洗滌日 ${formatMd(record.washDate || String(record.washSignedAt || '').slice(0, 10))}`,
+                '簽完這一項才算作業人已折。這一步還不會寫進布品登記。',
+                '簽名完成',
+                '作業人簽名',
+            );
+        }
         function openShipSign(key) {
             shipKey = key;
+            operatorTarget = null;
             signMode = 'shipper';
-            openPad('出貨人簽名', '這一組的品項都已由作業人折完。出貨人簽完才寫進當天布品登記。');
+            openPad('出貨人簽名', '', '這一組的品項都已由作業人折完。出貨人簽完才寫進當天布品登記。', '確認簽名', '出貨人簽名');
         }
-        window.closeSign = function() { document.getElementById('signModal').classList.add('hidden'); };
+        window.closeSign = function() {
+            document.getElementById('itemPopup').classList.add('hidden');
+            operatorTarget = null;
+            signPad = null;
+        };
         window.clearCanvas = function() { signPad?.clear(); };
 
         async function storeSignature(dataUrl, id, kind) {
@@ -284,10 +292,6 @@
             }
         }
 
-        function pickedRows() {
-            const columns = foldBoardColumns(docs, '', taipeiToday());
-            return columns.flatMap(column => column.sections.flatMap(section => section.rows)).filter(row => picked.has(row.key) && row.kind === 'open');
-        }
         function sectionRecords(key) {
             return pendingFoldCards(docs).filter(record => `${record.washDate || String(record.washSignedAt || '').slice(0, 10)}|${record.baseName || ''}|${record.department || ''}` === key);
         }
@@ -328,20 +332,13 @@
                 const stamp = taipeiParts();
                 const signedAt = `${stamp.date}T${stamp.time}+08:00`;
                 if (signMode === 'operator') {
-                    const rows = pickedRows();
-                    if (!rows.length) throw new Error('請先勾選要折疊的品項');
-                    const signature = await storeSignature(signPad.dataUrl(), rows.map(row => row.washId).join('_'), 'fold-operator');
-                    const byWash = new Map();
-                    for (const row of rows) {
-                        if (!byWash.has(row.washId)) byWash.set(row.washId, []);
-                        byWash.get(row.washId).push(row.item);
-                    }
-                    await saveRecords([...byWash.keys()], record => {
-                        const next = applyOperatorFold(record, { items: byWash.get(record.id), signature, signedAt });
+                    if (!operatorTarget) throw new Error('請先點要折疊的品項');
+                    const signature = await storeSignature(signPad.dataUrl(), `${operatorTarget.washId}_${operatorTarget.item}`, 'fold-operator');
+                    await saveRecords([operatorTarget.washId], record => {
+                        const next = applyOperatorFold(record, { items: [operatorTarget.item], signature, signedAt });
                         return { items: next.items, status: next.status, foldOperatorSignature: next.foldOperatorSignature, foldOperatorSignedAt: next.foldOperatorSignedAt };
                     });
-                    picked.clear();
-                    toast('作業人已簽名，尚未寫入布品登記');
+                    toast('這一項已折，尚未寫入布品登記');
                 } else {
                     const records = sectionRecords(shipKey);
                     if (!records.length) throw new Error('找不到這一組');
@@ -445,7 +442,6 @@
                     return { items: next.items, status: next.status };
                 });
                 closeReturn();
-                picked.clear();
                 toast('已退回洗滌');
                 render();
             } catch (error) {

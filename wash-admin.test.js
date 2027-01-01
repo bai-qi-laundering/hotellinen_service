@@ -308,6 +308,10 @@ test('staff pages do not link to the wash admin', async () => {
     assert.equal(fold.includes('出貨人'), true);
     assert.equal(fold.includes('signCanvas'), true);
     assert.equal(fold.includes('出貨人簽名'), true);
+    assert.equal(fold.includes('一項簽一項'), true);
+    assert.equal(fold.includes('operatorSignBtn'), false);
+    assert.equal(fold.includes('openOperatorSign'), true);
+    assert.equal(fold.includes('itemPopup'), true);
     const washAdmin = fs.readFileSync(new URL('./wash-admin.html', import.meta.url), 'utf8');
     assert.equal(washAdmin.includes('作業人簽名'), true);
     assert.equal(washAdmin.includes('出貨人簽名'), true);
