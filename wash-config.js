@@ -25,8 +25,64 @@ export const WASH_ITEMS = [
 ];
 
 export const WASH_STATUS_PENDING = '待折疊';
+export const WASH_STATUS_PARTIAL = '部分折疊';
 export const WASH_STATUS_FOLDED = '已折疊';
 export const WASH_STATUS_VOIDED = '已作廢';
+
+export const WASH_REWORK_REASONS = ['髒污', '黃斑', '破損', '沒洗乾淨', '其他'];
+
+export function washRecordShipped(record) {
+    if (record?.status === WASH_STATUS_FOLDED) return true;
+    return record?.status === WASH_STATUS_VOIDED && record?.previousStatus === WASH_STATUS_FOLDED;
+}
+
+export function washItemQty(line) {
+    const qty = Number(line?.qty);
+    return Number.isFinite(qty) && qty > 0 ? qty : 0;
+}
+
+export function washItemFoldedQty(record, line) {
+    if (washRecordShipped(record) && line?.foldedQty == null) return washItemQty(line);
+    const folded = Number(line?.foldedQty || 0);
+    return Number.isFinite(folded) && folded > 0 ? folded : 0;
+}
+
+export function washItemRewashQty(line) {
+    const qty = Number(line?.rewashQty || 0);
+    return Number.isFinite(qty) && qty > 0 ? qty : 0;
+}
+
+export function washItemOpenQty(record, line) {
+    return Math.max(0, washItemQty(line) - washItemFoldedQty(record, line) - washItemRewashQty(line));
+}
+
+export function washItemOperatorDone(record, line) {
+    return washItemQty(line) > 0 && washItemFoldedQty(record, line) >= washItemQty(line) && washItemRewashQty(line) === 0;
+}
+
+export function recordReadyForShip(record) {
+    const items = (record?.items || []).filter(line => washItemQty(line) > 0);
+    return items.length > 0 && items.every(line => washItemOperatorDone(record, line));
+}
+
+export function washOperatorProgress(record) {
+    let total = 0;
+    let folded = 0;
+    let rewash = 0;
+    for (const line of record?.items || []) {
+        total += washItemQty(line);
+        folded += washItemFoldedQty(record, line);
+        rewash += washItemRewashQty(line);
+    }
+    return { total, folded, rewash, open: Math.max(0, total - folded - rewash) };
+}
+
+export function washFoldStatus(record) {
+    if (washRecordShipped(record)) return WASH_STATUS_FOLDED;
+    const progress = washOperatorProgress(record);
+    if (progress.folded > 0 || progress.rewash > 0) return WASH_STATUS_PARTIAL;
+    return WASH_STATUS_PENDING;
+}
 export const WASH_COLLECTION = 'wash_records';
 export const BOSS_ADMIN_SESSION_KEY = 'baiqi_boss_admin_session';
 

@@ -8,6 +8,7 @@
     <script src="firebase-guard.js?v=20261212-guard"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="inventory-hotel.js?v=20261110-pin-hotel"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <style>
         body { background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; padding-bottom: 70px; }
 
@@ -93,11 +94,12 @@
                 </div>
                 <div class="flex gap-2">
                     <button type="button" onclick="render()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2 rounded-lg transition-colors text-sm shadow-sm">重新整理</button>
+                    <button type="button" onclick="exportWashExcel()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6 py-2 rounded-lg transition-colors text-sm shadow-sm">下載明細</button>
                 </div>
             </div>
 
             <div class="flex-1 overflow-auto bg-white relative">
-                <table class="modern-table table-blue min-w-[1100px]">
+                <table class="modern-table table-blue min-w-[1280px]">
                     <thead>
                         <tr>
                             <th class="w-32"><div class="text-xs text-blue-200 mb-1 font-normal">洗滌日期</div>單據日期</th>
@@ -107,18 +109,20 @@
                                 <select id="fltStatus" class="header-select w-full" onchange="render()">
                                     <option value="">全部 ▾</option>
                                     <option value="待折疊">待折疊</option>
+                                    <option value="部分折疊">部分折疊</option>
                                     <option value="已折疊">已折疊</option>
                                     <option value="已作廢">已作廢</option>
                                 </select>
                             </th>
                             <th class="w-28 text-center">洗滌簽名</th>
                             <th class="w-40">折疊時間</th>
-                            <th class="w-28 text-center">折疊簽名</th>
+                            <th class="w-28 text-center">作業人簽名</th>
+                            <th class="w-28 text-center">出貨人簽名</th>
                             <th class="w-56 text-center text-red-200 font-bold">操作</th>
                         </tr>
                     </thead>
                     <tbody id="recordList">
-                        <tr class="main-row"><td colspan="8" class="py-20 text-center"><span class="text-gray-500 font-medium">正在載入洗滌單…</span></td></tr>
+                        <tr class="main-row"><td colspan="9" class="py-20 text-center"><span class="text-gray-500 font-medium">正在載入洗滌單…</span></td></tr>
                     </tbody>
                 </table>
             </div>
@@ -200,19 +204,20 @@
     </div>
 
     <script type="module">
-        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList } from './wash-config.js?v=20270101-wash-admin';
+        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList, washItemFoldedQty, washItemRewashQty } from './wash-config.js?v=20270101-two-stage';
         import {
             canOpenWashAdmin, filterWashRecords, inventoryIdsForPlan, planFoldedEdit, planPendingEdit,
-            planRestore, planUnfolder, planVoid,
-        } from './wash-admin.js?v=20270101-wash-admin';
-        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-wash-admin';
+            planResetOperator, planRestore, planUnfolder, planVoid,
+        } from './wash-admin.js?v=20270101-two-stage';
+        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-two-sig';
+        import { foldOperatorSignatureOf, foldShipperSignatureOf, foldCompletedAt, isLegacyFoldSignature } from './wash-flow.js?v=20270101-two-sig';
         import { taipeiParts, formatTaipeiStamp } from './special-time.js?v=20261027-inventory';
         import { FALLBACK_HOTELS } from './special-config.js?v=20261027-special';
 
         const pageParams = new URLSearchParams(location.search);
         const useMock = pageParams.get('mock') === '1';
-        const MOCK_KEY = 'baiqi_wash_records_mock_v1';
-        const MOCK_INV_KEY = 'baiqi_wash_inventory_mock_v1';
+        const MOCK_KEY = 'baiqi_wash_records_mock_v2';
+        const MOCK_INV_KEY = 'baiqi_wash_inventory_mock_v2';
         const firebaseConfig = {
             apiKey: 'AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4',
             authDomain: 'hotel-inventory-3a1ad.firebaseapp.com',
@@ -274,10 +279,16 @@
             const existing = readMock();
             if (existing.length) return existing;
             const seeded = [
-                { id: 'wash-old', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 4 }, { item: '枕頭', qty: 8 }], washSignature: fakeSig, washSignedAt: '2026-12-30T09:10:00+08:00', washDate: '2026-12-30', status: WASH_STATUS_PENDING, audit: [] },
-                { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [{ item: '毛毯', qty: 2 }, { item: '床裙', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-old-a', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 4 }, { item: '枕頭', qty: 8 }], washSignature: fakeSig, washSignedAt: '2026-12-29T09:10:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-old-b', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 2 }, { item: '枕頭', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:40:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [
+                    { item: '毛毯', qty: 2, foldedQty: 2, operatorSignature: fakeSig, operatorSignedAt: '2026-12-31T16:00:00+08:00' },
+                    { item: '床裙', qty: 3, foldedQty: 2, rewashQty: 1, reworkCount: 1, rewashReason: '髒污', rewashNote: '', rewashAt: '2026-12-31T16:10:00+08:00', rewashDate: '2026-12-31', operatorSignature: fakeSig, operatorSignedAt: '2026-12-31T16:00:00+08:00', reworkHistory: [{ at: '2026-12-31T16:10:00+08:00', date: '2026-12-31', qty: 1, reason: '髒污', note: '', round: 1 }] },
+                ], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PARTIAL, foldOperatorSignature: fakeSig, foldOperatorSignedAt: '2026-12-31T16:00:00+08:00', audit: [] },
+                { id: 'wash-dept', baseName: '日航', department: '特處', hotel: '日航 特處', items: [{ item: '窗簾', qty: 1 }], washSignature: fakeSig, washSignedAt: '2026-12-31T15:05:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING, audit: [] },
                 { id: 'wash-new', baseName: '好六', department: '房務', hotel: '好六 房務', items: [{ item: '涼被', qty: 6 }], washSignature: fakeSig, washSignedAt: '2027-01-01T08:05:00+08:00', washDate: '2027-01-01', status: WASH_STATUS_PENDING, audit: [] },
-                { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }, { item: '門簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:40:00+08:00', foldDate: '2026-12-29', audit: [] },
+                { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }, { item: '門簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldOperatorSignature: fakeSig, foldOperatorSignedAt: '2026-12-29T16:40:00+08:00', foldShipperSignature: fakeSig, foldShipperSignedAt: '2026-12-29T16:41:00+08:00', foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:41:00+08:00', foldDate: '2026-12-29', audit: [] },
+                { id: 'wash-legacy', baseName: '捷絲旅', department: '房務', hotel: '捷絲旅 房務', items: [{ item: '枕頭', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-27T09:00:00+08:00', washDate: '2026-12-27', status: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-27T15:00:00+08:00', foldDate: '2026-12-27', audit: [] },
                 { id: 'wash-void', baseName: '承億', department: '房務', hotel: '承億 房務', items: [{ item: '浴簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-28T10:00:00+08:00', washDate: '2026-12-28', status: WASH_STATUS_VOIDED, deleted: true, previousStatus: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-28T15:00:00+08:00', foldDate: '2026-12-28', voidReason: '示範作廢', audit: [{ at: '2026-12-28T18:00:00+08:00', actor: '老闆', action: '作廢', reason: '示範作廢', before: { status: '已折疊' }, after: { status: '已作廢' }, inventoryChanges: [], warnings: [] }] },
             ];
             writeMock(seeded);
@@ -286,9 +297,14 @@
                 const result = applyFoldWriteback({
                     wash: { ...row, status: WASH_STATUS_PENDING },
                     inventoryById: new Map(Object.entries(inventory)),
-                    foldSignature: row.foldSignature,
+                    foldSignature: row.foldOperatorSignature || row.foldSignature,
                     foldSignedAt: row.foldSignedAt,
+                    foldOperatorSignature: row.foldOperatorSignature || row.foldSignature,
+                    foldOperatorSignedAt: row.foldOperatorSignedAt || row.foldSignedAt,
+                    foldShipperSignature: row.foldShipperSignature || '',
+                    foldShipperSignedAt: row.foldShipperSignedAt || '',
                     foldDate: row.foldDate,
+                    requireShipper: !!row.foldShipperSignature,
                 });
                 for (const write of result.inventoryWrites) inventory[write.id] = write.data;
             }
@@ -332,18 +348,82 @@
         function statusClass(status) {
             if (status === WASH_STATUS_FOLDED) return 'status-folded';
             if (status === WASH_STATUS_VOIDED) return 'status-voided';
+            if (status === WASH_STATUS_PARTIAL) return 'status-pending';
             return 'status-pending';
         }
         function itemsText(record) {
-            return (record.items || []).map(line => `${esc(line.item)} × ${esc(line.qty)}`).join('、') || '無品項';
+            return (record.items || []).map(line => {
+                const folded = washItemFoldedQty(record, line);
+                const rewash = washItemRewashQty(line);
+                const bits = [`${esc(line.item)} × ${esc(line.qty)}`];
+                if (record.status !== WASH_STATUS_FOLDED) bits.push(`已折 ${folded}`);
+                if (rewash) bits.push(`重洗 ${rewash}`);
+                if (line.reworkCount) bits.push(`重工 ${line.reworkCount} 次`);
+                if (line.rewashReason) bits.push(esc(line.rewashReason));
+                if (line.operatorSignedAt) bits.push(`作業人 ${esc(formatTaipeiStamp(line.operatorSignedAt) || line.operatorSignedAt)}`);
+                const history = (line.reworkHistory || []).map(event => `${esc(event.date || '')} ${esc(event.reason || '')}${event.note ? ' ' + esc(event.note) : ''} ×${esc(event.qty)}`).join('；');
+                return `${bits.join(' · ')}${history ? `<div class="text-xs text-gray-500 font-bold">${history}</div>` : ''}`;
+            }).join('<br>') || '無品項';
         }
         function sigButton(url, kind) {
             if (!url) return `<span class="text-xs text-gray-400 font-bold">未簽名</span>`;
-            const color = kind === 'fold'
+            const color = kind === 'fold' || kind === 'shipper'
                 ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
                 : 'bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100';
             return `<button type="button" data-sig="${esc(url)}" class="text-xs ${color} px-3 py-1.5 rounded shadow-sm border font-bold">👁️ 查看</button>`;
         }
+        function operatorSigCell(record) {
+            const url = foldOperatorSignatureOf(record);
+            if (!url) return '<span class="text-xs text-gray-400 font-bold">未簽名</span>';
+            const label = isLegacyFoldSignature(record) ? '<div class="text-[10px] text-gray-400 font-bold mt-1">折疊簽名</div>' : '';
+            return `${sigButton(url, 'fold')}${label}`;
+        }
+        function shipperSigCell(record) {
+            const url = foldShipperSignatureOf(record);
+            if (!url) return `<span class="text-xs text-gray-400 font-bold">${record.status === WASH_STATUS_FOLDED || record.previousStatus === WASH_STATUS_FOLDED ? '舊單無出貨人' : '未簽名'}</span>`;
+            return sigButton(url, 'shipper');
+        }
+        function currentFilteredRows() {
+            return filterWashRecords(docs, {
+                start: document.getElementById('fltStart').value,
+                end: document.getElementById('fltEnd').value,
+                hotel: document.getElementById('fltHotel').value,
+                department: document.getElementById('fltDept').value,
+                status: document.getElementById('fltStatus').value,
+            });
+        }
+        window.exportWashExcel = function() {
+            const rows = currentFilteredRows();
+            if (!rows.length) return alert('目前沒有可下載的洗滌單');
+            const exportData = rows.map(record => ({
+                洗滌日期: record.washDate || String(record.washSignedAt || '').slice(0, 10),
+                飯店: record.baseName || '',
+                部門: record.department || '',
+                品項與數量: (record.items || []).map(line => `${line.item}×${line.qty}`).join('、'),
+                狀態: record.status || '',
+                洗滌簽名: record.washSignature || '',
+                折疊時間: foldCompletedAt(record) || '',
+                折疊日: record.foldDate || '',
+                作業人簽名: foldOperatorSignatureOf(record) || '',
+                出貨人簽名: foldShipperSignatureOf(record) || '',
+                作廢原因: record.voidReason || '',
+            }));
+            if (window.XLSX) {
+                const ws = XLSX.utils.json_to_sheet(exportData);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, '洗滌登記明細');
+                XLSX.writeFile(wb, `洗滌登記明細_${taipeiParts().date}.xlsx`);
+            } else {
+                const header = Object.keys(exportData[0]);
+                const csv = [header.join(','), ...exportData.map(row => header.map(key => `"${String(row[key] ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
+                const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `洗滌登記明細_${taipeiParts().date}.csv`;
+                link.click();
+            }
+            toast('明細已下載');
+        };
         window.toggleSigPreview = function(url) {
             const box = document.getElementById('globalSigPreview');
             document.getElementById('globalSigImg').src = url;
@@ -358,27 +438,22 @@
 
         window.render = function() {
             fillFilters();
-            const rows = filterWashRecords(docs, {
-                start: document.getElementById('fltStart').value,
-                end: document.getElementById('fltEnd').value,
-                hotel: document.getElementById('fltHotel').value,
-                department: document.getElementById('fltDept').value,
-                status: document.getElementById('fltStatus').value,
-            });
+            const rows = currentFilteredRows();
             document.getElementById('recordCount').textContent = String(rows.length);
             const host = document.getElementById('recordList');
             if (!rows.length) {
-                host.innerHTML = `<tr class="main-row"><td colspan="8" class="p-16 text-center text-gray-500 font-bold">沒有符合紀錄</td></tr>`;
+                host.innerHTML = `<tr class="main-row"><td colspan="9" class="p-16 text-center text-gray-500 font-bold">沒有符合紀錄</td></tr>`;
                 return;
             }
             host.innerHTML = rows.map(record => {
                 const actions = [];
-                if (record.status === WASH_STATUS_PENDING) {
+                if (record.status === WASH_STATUS_PENDING || record.status === WASH_STATUS_PARTIAL) {
                     actions.push(`<button type="button" data-edit="${esc(record.id)}" class="text-xs bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-blue-100">修改</button>`);
+                    if (record.status === WASH_STATUS_PARTIAL) actions.push(`<button type="button" data-reset="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">重設作業人</button>`);
                     actions.push(`<button type="button" data-void="${esc(record.id)}" class="text-xs bg-red-50 text-red-500 border border-red-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-red-100">作廢</button>`);
                 } else if (record.status === WASH_STATUS_FOLDED) {
                     actions.push(`<button type="button" data-edit="${esc(record.id)}" class="text-xs bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-blue-100">修改</button>`);
-                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">退回待折疊</button>`);
+                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">退回出貨</button>`);
                     actions.push(`<button type="button" data-void="${esc(record.id)}" class="text-xs bg-red-50 text-red-500 border border-red-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-red-100">作廢</button>`);
                 } else if (record.status === WASH_STATUS_VOIDED) {
                     actions.push(`<button type="button" data-restore="${esc(record.id)}" class="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-emerald-100">恢復</button>`);
@@ -390,14 +465,16 @@
                     <td class="text-blue-700 font-bold">${itemsText(record)}${record.voidReason ? `<div class="text-xs text-red-600 font-bold mt-1">作廢：${esc(record.voidReason)}</div>` : ''}</td>
                     <td class="text-center"><span class="px-2 py-1 rounded text-xs font-black ${statusClass(record.status)}">${esc(record.status)}</span></td>
                     <td class="text-center"><div class="sig-container">${sigButton(record.washSignature, 'wash')}</div></td>
-                    <td class="font-bold text-gray-600">${esc(formatTaipeiStamp(record.foldSignedAt) || '尚未折疊')}<div class="text-xs text-gray-400 font-normal">折疊日 ${esc(record.foldDate || '—')}</div></td>
-                    <td class="text-center"><div class="sig-container">${record.foldSignature ? sigButton(record.foldSignature, 'fold') : '<span class="text-xs text-gray-400 font-bold">未簽名</span>'}</div></td>
+                    <td class="font-bold text-gray-600">${esc(formatTaipeiStamp(foldCompletedAt(record)) || '尚未折疊')}<div class="text-xs text-gray-400 font-normal">折疊日 ${esc(record.foldDate || '—')}</div></td>
+                    <td class="text-center"><div class="sig-container flex-col">${operatorSigCell(record)}</div></td>
+                    <td class="text-center"><div class="sig-container">${shipperSigCell(record)}</div></td>
                     <td class="text-center"><div class="flex justify-center items-center gap-2 flex-wrap">${actions.join('')}</div></td>
                 </tr>`;
             }).join('');
             host.querySelectorAll('[data-edit]').forEach(btn => btn.onclick = () => openEdit(btn.dataset.edit));
             host.querySelectorAll('[data-void]').forEach(btn => btn.onclick = () => openReason('void', btn.dataset.void));
             host.querySelectorAll('[data-undo]').forEach(btn => btn.onclick = () => openReason('undo', btn.dataset.undo));
+            host.querySelectorAll('[data-reset]').forEach(btn => btn.onclick = () => openReason('reset', btn.dataset.reset));
             host.querySelectorAll('[data-restore]').forEach(btn => btn.onclick = () => openReason('restore', btn.dataset.restore));
             host.querySelectorAll('[data-audit]').forEach(btn => btn.onclick = () => openAudit(btn.dataset.audit));
             host.querySelectorAll('[data-sig]').forEach(btn => btn.onclick = event => {
@@ -466,7 +543,7 @@
 
         function openReason(action, id) {
             pendingAction = { action, id };
-            document.getElementById('reasonTitle').textContent = action === 'void' ? '作廢原因' : action === 'undo' ? '退回原因' : '恢復原因';
+            document.getElementById('reasonTitle').textContent = action === 'void' ? '作廢原因' : action === 'undo' ? '退回原因' : action === 'reset' ? '重設原因' : '恢復原因';
             document.getElementById('reasonText').value = '';
             document.getElementById('reasonModal').classList.remove('hidden');
         }
@@ -504,6 +581,9 @@
             if (action === 'undo') {
                 const inventoryById = await loadInventoryMap(inventoryIdsForPlan(record));
                 return planUnfolder({ wash: record, inventoryById, reason: extra.reason, actor: who, at });
+            }
+            if (action === 'reset') {
+                return planResetOperator({ wash: record, actor: who, at });
             }
             if (action === 'restore') {
                 const inventoryById = record.previousStatus === WASH_STATUS_FOLDED ? await loadInventoryMap(inventoryIdsForPlan(record)) : new Map();
@@ -585,6 +665,7 @@
                 else if (action === 'edit-folded') plan = planFoldedEdit({ wash, next: extra.next, inventoryById, actor: who, at });
                 else if (action === 'void') plan = planVoid({ wash, inventoryById, reason: extra.reason, actor: who, at });
                 else if (action === 'undo') plan = planUnfolder({ wash, inventoryById, reason: extra.reason, actor: who, at });
+                else if (action === 'reset') plan = planResetOperator({ wash, actor: who, at });
                 else if (action === 'restore') plan = planRestore({ wash, inventoryById, reason: extra.reason, actor: who, at });
                 else throw new Error('未知的操作');
                 if (plan.alreadyDone) return;

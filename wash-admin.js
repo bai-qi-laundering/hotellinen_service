@@ -2,9 +2,10 @@
 // 已折疊的改動會在同一筆交易裡先扣回舊的布品登記，再寫入新數量。
 
 import {
-    BOSS_ADMIN_SESSION_KEY, WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED,
-    collectWashItems,
+    BOSS_ADMIN_SESSION_KEY, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED,
+    collectWashItems, washFoldStatus, washItemFoldedQty, washItemRewashQty, washRecordShipped,
 } from './wash-config.js';
+import { resetOperatorTicks } from './wash-flow.js';
 import {
     applyFoldWriteback, formatInventoryChange, moveWashWriteback, reverseWashWriteback,
     washInventoryDocIds,
@@ -57,11 +58,20 @@ export function snapshotWash(record) {
         baseName: record.baseName || '',
         department: record.department || '',
         hotel: record.hotel || '',
-        items: (record.items || []).map(line => ({ item: line.item, qty: Number(line.qty) })),
+        items: (record.items || []).map(line => ({
+            item: line.item,
+            qty: Number(line.qty),
+            foldedQty: washItemFoldedQty(record, line),
+            rewashQty: washItemRewashQty(line),
+            reworkCount: Number(line.reworkCount || 0),
+            rewashReason: line.rewashReason || '',
+        })),
         status: record.status || '',
         foldDate: record.foldDate || '',
         foldSignedAt: record.foldSignedAt || '',
         foldSignature: record.foldSignature ? '有' : '',
+        foldOperatorSignature: (record.foldOperatorSignature || record.foldSignature) ? '有' : '',
+        foldShipperSignature: record.foldShipperSignature ? '有' : '',
         voidReason: record.voidReason || '',
         previousStatus: record.previousStatus || '',
     };
@@ -144,11 +154,17 @@ function confirmLines(changes) {
 
 export function planPendingEdit({ wash, next, actor, at }) {
     if (!wash) throw new Error('找不到這張洗滌單');
-    if (wash.status !== WASH_STATUS_PENDING) throw new Error('只有待折疊可以這樣改');
+    if (wash.status !== WASH_STATUS_PENDING && wash.status !== WASH_STATUS_PARTIAL) throw new Error('只有還沒出貨的單可以這樣改');
     const stamp = requireActorAt({ actor, at });
     const edited = normalizeWashEdit(next);
     if (washEditUnchanged(wash, edited)) throw new Error('沒有變更');
-    const after = { ...snapshotWash(wash), ...edited };
+    const previous = new Map((wash.items || []).map(line => [line.item, line]));
+    const items = edited.items.map(line => {
+        const old = previous.get(line.item);
+        if (old && Number(old.qty) === Number(line.qty)) return { ...old, item: line.item, qty: line.qty };
+        return { item: line.item, qty: line.qty };
+    });
+    const after = { ...snapshotWash(wash), ...edited, items };
     return {
         alreadyDone: false,
         inventoryWrites: [],
@@ -162,6 +178,8 @@ export function planPendingEdit({ wash, next, actor, at }) {
         ].join('\n'),
         washPatch: {
             ...edited,
+            items,
+            status: washFoldStatus({ ...wash, ...edited, items, status: WASH_STATUS_PENDING }),
             audit: appendAudit(wash, {
                 ...stamp,
                 action: '修改待折疊',
@@ -177,7 +195,7 @@ export function planVoid({ wash, inventoryById = new Map(), reason, actor, at })
     if (wash.status === WASH_STATUS_VOIDED) {
         return { alreadyDone: true, washPatch: null, inventoryWrites: [], inventoryChanges: [], warnings: [], confirmText: '這張單已經作廢。' };
     }
-    if (wash.status !== WASH_STATUS_PENDING && wash.status !== WASH_STATUS_FOLDED) {
+    if (wash.status !== WASH_STATUS_PENDING && wash.status !== WASH_STATUS_PARTIAL && wash.status !== WASH_STATUS_FOLDED) {
         throw new Error('這張單不能作廢');
     }
     const stamp = requireActorAt({ actor, at });
@@ -230,19 +248,27 @@ export function planVoid({ wash, inventoryById = new Map(), reason, actor, at })
 
 export function planUnfolder({ wash, inventoryById = new Map(), reason, actor, at }) {
     if (!wash) throw new Error('找不到這張洗滌單');
-    if (wash.status === WASH_STATUS_PENDING) {
-        return { alreadyDone: true, washPatch: null, inventoryWrites: [], inventoryChanges: [], warnings: [], confirmText: '這張單已經是待折疊。' };
+    if (wash.status === WASH_STATUS_PENDING || wash.status === WASH_STATUS_PARTIAL) {
+        return { alreadyDone: true, washPatch: null, inventoryWrites: [], inventoryChanges: [], warnings: [], confirmText: '這張單還沒出貨，布品登記沒有寫入。' };
     }
-    if (wash.status !== WASH_STATUS_FOLDED) throw new Error('只有已折疊可以退回待折疊');
+    if (wash.status !== WASH_STATUS_FOLDED) throw new Error('只有已出貨可以退回');
     const stamp = requireActorAt({ actor, at });
     const undoReason = String(reason || '').trim() || '退回待折疊';
     const reversed = reverseWashWriteback({ wash, inventoryById });
+    const keptItems = (wash.items || []).map(line => ({
+        ...line,
+        foldedQty: line.foldedQty == null ? Number(line.qty) : Number(line.foldedQty),
+        operatorSignature: line.operatorSignature || wash.foldOperatorSignature || wash.foldSignature || '',
+        operatorSignedAt: line.operatorSignedAt || wash.foldOperatorSignedAt || wash.foldSignedAt || '',
+    }));
+    const nextStatus = washFoldStatus({ ...wash, status: WASH_STATUS_PARTIAL, items: keptItems, previousStatus: '' });
     const after = {
         ...snapshotWash(wash),
-        status: WASH_STATUS_PENDING,
+        status: nextStatus === WASH_STATUS_FOLDED ? WASH_STATUS_PARTIAL : nextStatus,
         foldDate: '',
         foldSignedAt: '',
         foldSignature: '',
+        foldShipperSignature: '',
     };
     return {
         alreadyDone: false,
@@ -250,14 +276,17 @@ export function planUnfolder({ wash, inventoryById = new Map(), reason, actor, a
         inventoryChanges: reversed.changes,
         warnings: reversed.warnings,
         confirmText: [
-            `將把 ${wash.baseName} ${wash.department} 退回待折疊，折疊簽名會清除，卡片會再出現在折疊頁。`,
+            `將把 ${wash.baseName} ${wash.department} 退回出貨前，出貨人簽名會清除，布品登記會扣回這次寫入的數量。作業人已折的數量會留著。`,
             confirmLines(reversed.changes).join('\n'),
             reversed.warnings.length ? `注意：\n${reversed.warnings.join('\n')}` : '',
         ].filter(Boolean).join('\n'),
         washPatch: {
-            status: WASH_STATUS_PENDING,
-            foldSignature: '',
+            items: keptItems,
+            status: after.status,
+            foldSignature: wash.foldOperatorSignature || wash.foldSignature || '',
             foldSignedAt: '',
+            foldShipperSignature: '',
+            foldShipperSignedAt: '',
             foldDate: '',
             audit: appendAudit(wash, {
                 ...stamp,
@@ -282,8 +311,8 @@ export function planFoldedEdit({ wash, next, inventoryById = new Map(), actor, a
         oldWash: wash,
         newWash: { ...wash, ...edited },
         inventoryById,
-        signature: wash.foldSignature,
-        timestamp: wash.foldSignedAt,
+        signature: wash.foldOperatorSignature || wash.foldSignature,
+        timestamp: wash.foldShipperSignedAt || wash.foldSignedAt,
     });
     const after = { ...snapshotWash(wash), ...edited };
     return {
@@ -319,7 +348,9 @@ export function planRestore({ wash, inventoryById = new Map(), reason, actor, at
     }
     const stamp = requireActorAt({ actor, at });
     const restoreReason = String(reason || '').trim() || '恢復作廢單';
-    const previous = wash.previousStatus === WASH_STATUS_FOLDED ? WASH_STATUS_FOLDED : WASH_STATUS_PENDING;
+    const previous = wash.previousStatus === WASH_STATUS_FOLDED
+        ? WASH_STATUS_FOLDED
+        : wash.previousStatus === WASH_STATUS_PARTIAL ? WASH_STATUS_PARTIAL : WASH_STATUS_PENDING;
     let inventoryWrites = [];
     let inventoryChanges = [];
     let warnings = [];
@@ -328,9 +359,14 @@ export function planRestore({ wash, inventoryById = new Map(), reason, actor, at
         const applied = applyFoldWriteback({
             wash: { ...wash, status: WASH_STATUS_PENDING, deleted: false },
             inventoryById,
-            foldSignature: wash.foldSignature || 'admin-restore',
+            foldSignature: wash.foldOperatorSignature || wash.foldSignature || 'admin-restore',
             foldSignedAt: wash.foldSignedAt || stamp.at,
+            foldOperatorSignature: wash.foldOperatorSignature || wash.foldSignature || 'admin-restore',
+            foldOperatorSignedAt: wash.foldOperatorSignedAt || wash.foldSignedAt || stamp.at,
+            foldShipperSignature: wash.foldShipperSignature || '',
+            foldShipperSignedAt: wash.foldShipperSignedAt || '',
             foldDate: wash.foldDate,
+            requireShipper: !!wash.foldShipperSignature,
         });
         inventoryWrites = applied.inventoryWrites;
         inventoryChanges = applied.inventoryWrites.map(write => {
@@ -379,6 +415,33 @@ export function planRestore({ wash, inventoryById = new Map(), reason, actor, at
                 after,
                 inventoryChanges,
                 warnings,
+            }),
+        },
+    };
+}
+
+export function planResetOperator({ wash, actor, at }) {
+    if (!wash) throw new Error('找不到這張洗滌單');
+    if (washRecordShipped(wash)) throw new Error('已出貨，請先退回出貨');
+    if (wash.status !== WASH_STATUS_PENDING && wash.status !== WASH_STATUS_PARTIAL) throw new Error('這張單不能重設作業人');
+    const stamp = requireActorAt({ actor, at });
+    const next = resetOperatorTicks(wash);
+    return {
+        alreadyDone: false,
+        inventoryWrites: [],
+        inventoryChanges: [],
+        warnings: [],
+        confirmText: `將清除 ${wash.baseName} ${wash.department} 的作業人已折數量與簽名。重洗中的數量會留著。布品登記不會變。`,
+        washPatch: {
+            items: next.items,
+            status: next.status,
+            foldOperatorSignature: '',
+            foldOperatorSignedAt: '',
+            audit: appendAudit(wash, {
+                ...stamp,
+                action: '重設作業人',
+                before: snapshotWash(wash),
+                after: snapshotWash(next),
             }),
         },
     };
