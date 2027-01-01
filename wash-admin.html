@@ -109,6 +109,7 @@
                                 <select id="fltStatus" class="header-select w-full" onchange="render()">
                                     <option value="">全部 ▾</option>
                                     <option value="待折疊">待折疊</option>
+                                    <option value="部分折疊">部分折疊</option>
                                     <option value="已折疊">已折疊</option>
                                     <option value="已作廢">已作廢</option>
                                 </select>
@@ -203,11 +204,11 @@
     </div>
 
     <script type="module">
-        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList } from './wash-config.js?v=20270101-two-sig';
+        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList, washItemFoldedQty, washItemRewashQty } from './wash-config.js?v=20270101-two-stage';
         import {
             canOpenWashAdmin, filterWashRecords, inventoryIdsForPlan, planFoldedEdit, planPendingEdit,
-            planRestore, planUnfolder, planVoid,
-        } from './wash-admin.js?v=20270101-two-sig';
+            planResetOperator, planRestore, planUnfolder, planVoid,
+        } from './wash-admin.js?v=20270101-two-stage';
         import { applyFoldWriteback } from './wash-inventory.js?v=20270101-two-sig';
         import { foldOperatorSignatureOf, foldShipperSignatureOf, foldCompletedAt, isLegacyFoldSignature } from './wash-flow.js?v=20270101-two-sig';
         import { taipeiParts, formatTaipeiStamp } from './special-time.js?v=20261027-inventory';
@@ -215,8 +216,8 @@
 
         const pageParams = new URLSearchParams(location.search);
         const useMock = pageParams.get('mock') === '1';
-        const MOCK_KEY = 'baiqi_wash_records_mock_v1';
-        const MOCK_INV_KEY = 'baiqi_wash_inventory_mock_v1';
+        const MOCK_KEY = 'baiqi_wash_records_mock_v2';
+        const MOCK_INV_KEY = 'baiqi_wash_inventory_mock_v2';
         const firebaseConfig = {
             apiKey: 'AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4',
             authDomain: 'hotel-inventory-3a1ad.firebaseapp.com',
@@ -280,7 +281,10 @@
             const seeded = [
                 { id: 'wash-old-a', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 4 }, { item: '枕頭', qty: 8 }], washSignature: fakeSig, washSignedAt: '2026-12-29T09:10:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_PENDING, audit: [] },
                 { id: 'wash-old-b', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 2 }, { item: '枕頭', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:40:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_PENDING, audit: [] },
-                { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [{ item: '毛毯', qty: 2 }, { item: '床裙', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [
+                    { item: '毛毯', qty: 2, foldedQty: 2, operatorSignature: fakeSig, operatorSignedAt: '2026-12-31T16:00:00+08:00' },
+                    { item: '床裙', qty: 3, foldedQty: 2, rewashQty: 1, reworkCount: 1, rewashReason: '髒污', rewashNote: '', rewashAt: '2026-12-31T16:10:00+08:00', rewashDate: '2026-12-31', operatorSignature: fakeSig, operatorSignedAt: '2026-12-31T16:00:00+08:00', reworkHistory: [{ at: '2026-12-31T16:10:00+08:00', date: '2026-12-31', qty: 1, reason: '髒污', note: '', round: 1 }] },
+                ], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PARTIAL, foldOperatorSignature: fakeSig, foldOperatorSignedAt: '2026-12-31T16:00:00+08:00', audit: [] },
                 { id: 'wash-dept', baseName: '日航', department: '特處', hotel: '日航 特處', items: [{ item: '窗簾', qty: 1 }], washSignature: fakeSig, washSignedAt: '2026-12-31T15:05:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING, audit: [] },
                 { id: 'wash-new', baseName: '好六', department: '房務', hotel: '好六 房務', items: [{ item: '涼被', qty: 6 }], washSignature: fakeSig, washSignedAt: '2027-01-01T08:05:00+08:00', washDate: '2027-01-01', status: WASH_STATUS_PENDING, audit: [] },
                 { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }, { item: '門簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldOperatorSignature: fakeSig, foldOperatorSignedAt: '2026-12-29T16:40:00+08:00', foldShipperSignature: fakeSig, foldShipperSignedAt: '2026-12-29T16:41:00+08:00', foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:41:00+08:00', foldDate: '2026-12-29', audit: [] },
@@ -344,10 +348,22 @@
         function statusClass(status) {
             if (status === WASH_STATUS_FOLDED) return 'status-folded';
             if (status === WASH_STATUS_VOIDED) return 'status-voided';
+            if (status === WASH_STATUS_PARTIAL) return 'status-pending';
             return 'status-pending';
         }
         function itemsText(record) {
-            return (record.items || []).map(line => `${esc(line.item)} × ${esc(line.qty)}`).join('、') || '無品項';
+            return (record.items || []).map(line => {
+                const folded = washItemFoldedQty(record, line);
+                const rewash = washItemRewashQty(line);
+                const bits = [`${esc(line.item)} × ${esc(line.qty)}`];
+                if (record.status !== WASH_STATUS_FOLDED) bits.push(`已折 ${folded}`);
+                if (rewash) bits.push(`重洗 ${rewash}`);
+                if (line.reworkCount) bits.push(`重工 ${line.reworkCount} 次`);
+                if (line.rewashReason) bits.push(esc(line.rewashReason));
+                if (line.operatorSignedAt) bits.push(`作業人 ${esc(formatTaipeiStamp(line.operatorSignedAt) || line.operatorSignedAt)}`);
+                const history = (line.reworkHistory || []).map(event => `${esc(event.date || '')} ${esc(event.reason || '')}${event.note ? ' ' + esc(event.note) : ''} ×${esc(event.qty)}`).join('；');
+                return `${bits.join(' · ')}${history ? `<div class="text-xs text-gray-500 font-bold">${history}</div>` : ''}`;
+            }).join('<br>') || '無品項';
         }
         function sigButton(url, kind) {
             if (!url) return `<span class="text-xs text-gray-400 font-bold">未簽名</span>`;
@@ -431,12 +447,13 @@
             }
             host.innerHTML = rows.map(record => {
                 const actions = [];
-                if (record.status === WASH_STATUS_PENDING) {
+                if (record.status === WASH_STATUS_PENDING || record.status === WASH_STATUS_PARTIAL) {
                     actions.push(`<button type="button" data-edit="${esc(record.id)}" class="text-xs bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-blue-100">修改</button>`);
+                    if (record.status === WASH_STATUS_PARTIAL) actions.push(`<button type="button" data-reset="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">重設作業人</button>`);
                     actions.push(`<button type="button" data-void="${esc(record.id)}" class="text-xs bg-red-50 text-red-500 border border-red-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-red-100">作廢</button>`);
                 } else if (record.status === WASH_STATUS_FOLDED) {
                     actions.push(`<button type="button" data-edit="${esc(record.id)}" class="text-xs bg-blue-50 text-blue-600 border border-blue-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-blue-100">修改</button>`);
-                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">退回待折疊</button>`);
+                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-amber-100">退回出貨</button>`);
                     actions.push(`<button type="button" data-void="${esc(record.id)}" class="text-xs bg-red-50 text-red-500 border border-red-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-red-100">作廢</button>`);
                 } else if (record.status === WASH_STATUS_VOIDED) {
                     actions.push(`<button type="button" data-restore="${esc(record.id)}" class="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded shadow-sm font-bold hover:bg-emerald-100">恢復</button>`);
@@ -457,6 +474,7 @@
             host.querySelectorAll('[data-edit]').forEach(btn => btn.onclick = () => openEdit(btn.dataset.edit));
             host.querySelectorAll('[data-void]').forEach(btn => btn.onclick = () => openReason('void', btn.dataset.void));
             host.querySelectorAll('[data-undo]').forEach(btn => btn.onclick = () => openReason('undo', btn.dataset.undo));
+            host.querySelectorAll('[data-reset]').forEach(btn => btn.onclick = () => openReason('reset', btn.dataset.reset));
             host.querySelectorAll('[data-restore]').forEach(btn => btn.onclick = () => openReason('restore', btn.dataset.restore));
             host.querySelectorAll('[data-audit]').forEach(btn => btn.onclick = () => openAudit(btn.dataset.audit));
             host.querySelectorAll('[data-sig]').forEach(btn => btn.onclick = event => {
@@ -525,7 +543,7 @@
 
         function openReason(action, id) {
             pendingAction = { action, id };
-            document.getElementById('reasonTitle').textContent = action === 'void' ? '作廢原因' : action === 'undo' ? '退回原因' : '恢復原因';
+            document.getElementById('reasonTitle').textContent = action === 'void' ? '作廢原因' : action === 'undo' ? '退回原因' : action === 'reset' ? '重設原因' : '恢復原因';
             document.getElementById('reasonText').value = '';
             document.getElementById('reasonModal').classList.remove('hidden');
         }
@@ -563,6 +581,9 @@
             if (action === 'undo') {
                 const inventoryById = await loadInventoryMap(inventoryIdsForPlan(record));
                 return planUnfolder({ wash: record, inventoryById, reason: extra.reason, actor: who, at });
+            }
+            if (action === 'reset') {
+                return planResetOperator({ wash: record, actor: who, at });
             }
             if (action === 'restore') {
                 const inventoryById = record.previousStatus === WASH_STATUS_FOLDED ? await loadInventoryMap(inventoryIdsForPlan(record)) : new Map();
@@ -644,6 +665,7 @@
                 else if (action === 'edit-folded') plan = planFoldedEdit({ wash, next: extra.next, inventoryById, actor: who, at });
                 else if (action === 'void') plan = planVoid({ wash, inventoryById, reason: extra.reason, actor: who, at });
                 else if (action === 'undo') plan = planUnfolder({ wash, inventoryById, reason: extra.reason, actor: who, at });
+                else if (action === 'reset') plan = planResetOperator({ wash, actor: who, at });
                 else if (action === 'restore') plan = planRestore({ wash, inventoryById, reason: extra.reason, actor: who, at });
                 else throw new Error('未知的操作');
                 if (plan.alreadyDone) return;

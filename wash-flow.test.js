@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pendingFoldCards, foldedHistoryCards, pendingFoldGroups, buildWashRecord, foldOperatorSignatureOf, foldShipperSignatureOf, isLegacyFoldSignature, isWashOverdue } from './wash-flow.js';
-import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js';
+import { pendingFoldCards, foldedHistoryCards, pendingFoldGroups, buildWashRecord, foldOperatorSignatureOf, foldShipperSignatureOf, isLegacyFoldSignature, isWashOverdue, applyOperatorFold, returnWashItem, completeWashRewash, foldBoardColumns, groupShipProgress } from './wash-flow.js';
+import { WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING } from './wash-config.js';
 
 const rows = [
     { id: 'new', status: WASH_STATUS_PENDING, baseName: '好六', department: '房務', washSignedAt: '2027-01-01T08:05:00+08:00', items: [{ item: '涼被', qty: 6 }] },
@@ -80,6 +80,51 @@ test('wash cards turn red only when today minus wash date is more than 2 days', 
     ], '', '2027-01-01');
     assert.equal(cards.find(card => card.ids.includes('red')).overdue, true);
     assert.equal(cards.find(card => card.ids.includes('ok')).overdue, false);
+});
+
+test('operator tick, rewash split, and rewash return keep the original qty', () => {
+    const start = {
+        id: 'wash-split', status: WASH_STATUS_PENDING, baseName: '驛館', department: '房務', hotel: '驛館 房務',
+        washDate: '2026-12-31', washSignedAt: '2026-12-31T09:00:00+08:00',
+        items: [{ item: '床單', qty: 2 }, { item: '枕頭', qty: 1 }],
+    };
+    const folded = applyOperatorFold(start, { items: ['床單'], signature: 'op-sig', signedAt: '2027-01-01T10:00:00+08:00' });
+    assert.equal(folded.status, WASH_STATUS_PARTIAL);
+    assert.equal(folded.items[0].foldedQty, 2);
+    const split = returnWashItem(folded, { item: '床單', qty: 1, reason: '髒污', at: '2027-01-01T11:00:00+08:00' });
+    assert.equal(split.items[0].qty, 2);
+    assert.equal(split.items[0].foldedQty, 1);
+    assert.equal(split.items[0].rewashQty, 1);
+    assert.equal(split.items[0].reworkCount, 1);
+    assert.match(split.items[0].reworkHistory[0].reason, /髒污/);
+    const columns = foldBoardColumns([split], '', '2027-01-01');
+    const rows = columns[0].sections[0].rows.filter(row => row.item === '床單');
+    assert.deepEqual(rows.map(row => [row.kind, row.qty]), [['folded', 1], ['rewash', 1]]);
+    assert.equal(columns[0].sections[0].progress.ready, false);
+    assert.match(columns[0].sections[0].progress.label, /重洗 1/);
+    const back = completeWashRewash(split, { item: '床單', at: '2027-01-01T15:00:00+08:00' });
+    assert.equal(back.items[0].rewashQty, 0);
+    assert.equal(back.items[0].foldedQty, 1);
+    assert.equal(back.items[0].qty, 2);
+    const again = returnWashItem(back, { item: '床單', qty: 1, reason: '破損', at: '2027-01-01T16:00:00+08:00' });
+    assert.equal(again.items[0].reworkCount, 2);
+    const ready = applyOperatorFold(
+        applyOperatorFold(completeWashRewash(again, { item: '床單', at: '2027-01-01T17:00:00+08:00' }), { items: ['床單'], signature: 'op-sig', signedAt: '2027-01-01T17:10:00+08:00' }),
+        { items: ['枕頭'], signature: 'op-sig', signedAt: '2027-01-01T17:11:00+08:00' },
+    );
+    assert.equal(groupShipProgress([ready]).ready, true);
+    assert.equal(ready.status, WASH_STATUS_PARTIAL);
+});
+
+test('fold columns stay oldest first and a date older than 2 days is red', () => {
+    const columns = foldBoardColumns([
+        { id: 'new', status: WASH_STATUS_PENDING, baseName: '好六', department: '房務', washDate: '2027-01-01', washSignedAt: '2027-01-01T08:00:00+08:00', items: [{ item: '涼被', qty: 1 }] },
+        { id: 'old', status: WASH_STATUS_PENDING, baseName: '驛館', department: '房務', washDate: '2026-12-29', washSignedAt: '2026-12-29T08:00:00+08:00', items: [{ item: '枕頭', qty: 1 }] },
+        { id: 'mid', status: WASH_STATUS_PENDING, baseName: '日航', department: '房務', washDate: '2026-12-30', washSignedAt: '2026-12-30T08:00:00+08:00', items: [{ item: '毛毯', qty: 1 }] },
+    ], '', '2027-01-01');
+    assert.deepEqual(columns.map(column => column.washDate), ['2026-12-29', '2026-12-30', '2027-01-01']);
+    assert.equal(columns[0].overdue, true);
+    assert.equal(columns[1].overdue, false);
 });
 
 test('legacy fold signature is treated as 作業人 and new records keep both signatures', () => {

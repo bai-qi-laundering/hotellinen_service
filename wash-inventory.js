@@ -2,7 +2,7 @@
 // 不加 doubleCount（複點數量）。同一張洗滌單用 washSourceIds 防止連點重複加總。
 
 import { inventoryDocId } from './special-inventory.js';
-import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js';
+import { WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, recordReadyForShip } from './wash-config.js';
 
 export { inventoryDocId };
 
@@ -73,14 +73,15 @@ export function applyFoldWriteback({
     foldSignature, foldSignedAt,
     foldOperatorSignature, foldOperatorSignedAt,
     foldShipperSignature, foldShipperSignedAt,
-    foldDate, requireShipper = true,
+    foldDate, requireShipper = true, requireOperatorReady = false,
 } = {}) {
     if (!wash) throw new Error('找不到這張洗滌單');
     if (wash.status === WASH_STATUS_FOLDED) {
         return { alreadyDone: true, washPatch: null, inventoryWrites: [] };
     }
     if (wash.status === WASH_STATUS_VOIDED || wash.deleted) throw new Error('這張單已作廢');
-    if (wash.status !== WASH_STATUS_PENDING) throw new Error('這張單不是待折疊');
+    if (wash.status !== WASH_STATUS_PENDING && wash.status !== WASH_STATUS_PARTIAL) throw new Error('這張單不是待折疊');
+    if (requireOperatorReady && !recordReadyForShip(wash)) throw new Error('作業人還沒折完，或還有重洗');
     const operator = String(foldOperatorSignature || foldSignature || '').trim();
     const operatorAt = foldOperatorSignedAt || foldSignedAt || '';
     const shipper = String(foldShipperSignature || '').trim();
@@ -162,6 +163,28 @@ export function applyFoldGroupWriteback({ washes, inventoryById = new Map(), ...
         washPatches,
         inventoryWrites: [...touched].map(id => ({ id, data: map.get(id) })).filter(write => write.data),
     };
+}
+
+export function applyShipGroupWriteback({ washes, inventoryById = new Map(), ...foldPayload } = {}) {
+    for (const wash of washes || []) {
+        if (wash.status === WASH_STATUS_FOLDED) continue;
+        if (!recordReadyForShip(wash)) throw new Error('作業人還沒折完，或還有重洗');
+        const operator = (wash.items || []).map(line => line.operatorSignature).find(Boolean) || wash.foldOperatorSignature || wash.foldSignature;
+        if (!operator) throw new Error('請作業人先簽名');
+    }
+    const operator = (washes || []).flatMap(wash => (wash.items || []).map(line => line.operatorSignature)).find(Boolean)
+        || foldPayload.foldOperatorSignature || foldPayload.foldSignature;
+    const operatorAt = (washes || []).flatMap(wash => (wash.items || []).map(line => line.operatorSignedAt)).filter(Boolean).sort().at(-1)
+        || foldPayload.foldOperatorSignedAt || foldPayload.foldSignedAt;
+    return applyFoldGroupWriteback({
+        washes,
+        inventoryById,
+        ...foldPayload,
+        foldOperatorSignature: operator,
+        foldOperatorSignedAt: operatorAt,
+        foldSignature: operator,
+        requireOperatorReady: true,
+    });
 }
 
 export function washGroupInventoryDocIds(washes, foldDate) {
