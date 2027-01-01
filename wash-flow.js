@@ -35,7 +35,31 @@ export function foldedHistoryCards(records, query = '') {
             return hay.includes(needle);
         })
         .slice()
-        .sort((a, b) => String(b.foldSignedAt || '').localeCompare(String(a.foldSignedAt || '')) || String(b.id || '').localeCompare(String(a.id || '')));
+        .sort((a, b) => String(foldCompletedAt(b)).localeCompare(String(foldCompletedAt(a))) || String(b.id || '').localeCompare(String(a.id || '')));
+}
+
+export function foldOperatorSignatureOf(record) {
+    return String(record?.foldOperatorSignature || record?.foldSignature || '').trim();
+}
+
+export function foldShipperSignatureOf(record) {
+    return String(record?.foldShipperSignature || '').trim();
+}
+
+export function foldOperatorSignedAtOf(record) {
+    return record?.foldOperatorSignedAt || record?.foldSignedAt || '';
+}
+
+export function foldShipperSignedAtOf(record) {
+    return record?.foldShipperSignedAt || '';
+}
+
+export function foldCompletedAt(record) {
+    return foldShipperSignedAtOf(record) || record?.foldSignedAt || foldOperatorSignedAtOf(record) || '';
+}
+
+export function isLegacyFoldSignature(record) {
+    return !record?.foldOperatorSignature && !record?.foldShipperSignature && !!record?.foldSignature;
 }
 
 export function buildWashRecord({ id, baseName, department, hotel, items, washSignature, washSignedAt, washDate }) {
@@ -57,6 +81,10 @@ export function buildWashRecord({ id, baseName, department, hotel, items, washSi
         status: WASH_STATUS_PENDING,
         foldSignature: '',
         foldSignedAt: '',
+        foldOperatorSignature: '',
+        foldOperatorSignedAt: '',
+        foldShipperSignature: '',
+        foldShipperSignedAt: '',
         foldDate: '',
     };
 }

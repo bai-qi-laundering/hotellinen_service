@@ -29,6 +29,10 @@ const folded = {
     status: WASH_STATUS_FOLDED,
     foldSignature: 'fold-sig',
     foldSignedAt: '2027-01-01T16:00:00+08:00',
+    foldOperatorSignature: 'fold-sig',
+    foldOperatorSignedAt: '2027-01-01T16:00:00+08:00',
+    foldShipperSignature: 'ship-sig',
+    foldShipperSignedAt: '2027-01-01T16:01:00+08:00',
     foldDate: '2027-01-01',
 };
 
@@ -37,8 +41,12 @@ function inventoryAfterFold(wash = folded, start = {}) {
     const result = applyFoldWriteback({
         wash: { ...wash, status: WASH_STATUS_PENDING },
         inventoryById,
-        foldSignature: wash.foldSignature,
+        foldSignature: wash.foldOperatorSignature || wash.foldSignature,
         foldSignedAt: wash.foldSignedAt,
+        foldOperatorSignature: wash.foldOperatorSignature || wash.foldSignature,
+        foldOperatorSignedAt: wash.foldOperatorSignedAt || wash.foldSignedAt,
+        foldShipperSignature: wash.foldShipperSignature,
+        foldShipperSignedAt: wash.foldShipperSignedAt,
         foldDate: wash.foldDate,
     });
     for (const write of result.inventoryWrites) inventoryById.set(write.id, write.data);
@@ -153,6 +161,10 @@ test('undo fold returns the card to 待折疊 and subtracts inventory', () => {
     const memory = applyAdminPlanToMemory({ wash: folded, inventoryById, plan });
     assert.equal(memory.wash.status, WASH_STATUS_PENDING);
     assert.equal(memory.wash.foldSignature, '');
+    assert.equal(memory.wash.foldOperatorSignature, '');
+    assert.equal(memory.wash.foldShipperSignature, '');
+    assert.equal(memory.wash.foldOperatorSignedAt, '');
+    assert.equal(memory.wash.foldShipperSignedAt, '');
     assert.equal(memory.inventoryById.get(inventoryDocId('2027-01-01', '驛館 房務', '羽毛被')).count, '0');
     const again = planUnfolder({
         wash: memory.wash, inventoryById: memory.inventoryById, actor: '老闆', at: 't2',
@@ -178,6 +190,10 @@ test('restoring a folded void re-applies write-back without doubling', () => {
         inventoryById: memory.inventoryById,
         foldSignature: 'fold-sig',
         foldSignedAt: folded.foldSignedAt,
+        foldOperatorSignature: 'fold-sig',
+        foldOperatorSignedAt: folded.foldOperatorSignedAt,
+        foldShipperSignature: 'ship-sig',
+        foldShipperSignedAt: folded.foldShipperSignedAt,
         foldDate: folded.foldDate,
     });
     assert.equal(again.inventoryWrites[0].alreadyApplied, true);
@@ -236,9 +252,29 @@ test('staff fold write-back refuses a voided record', () => {
     assert.throws(() => applyFoldWriteback({
         wash: { ...pending, status: WASH_STATUS_VOIDED },
         foldSignature: 'sig',
+        foldOperatorSignature: 'sig',
+        foldShipperSignature: 'ship',
         foldSignedAt: 't',
         foldDate: '2027-01-01',
     }), /作廢/);
+});
+
+test('undo fold also clears a legacy single fold signature', () => {
+    const legacy = {
+        ...folded,
+        foldOperatorSignature: '',
+        foldOperatorSignedAt: '',
+        foldShipperSignature: '',
+        foldShipperSignedAt: '',
+        foldSignature: 'old-sig',
+    };
+    const inventoryById = inventoryAfterFold({ ...legacy, foldShipperSignature: 'legacy-restore' });
+    const plan = planUnfolder({
+        wash: legacy, inventoryById, actor: '老闆', at: '2027-01-01T18:00:00+08:00',
+    });
+    assert.equal(plan.washPatch.foldSignature, '');
+    assert.equal(plan.washPatch.foldOperatorSignature, '');
+    assert.equal(plan.washPatch.foldShipperSignature, '');
 });
 
 test('staff pages do not link to the wash admin', async () => {
@@ -250,6 +286,15 @@ test('staff pages do not link to the wash admin', async () => {
     const admin = fs.readFileSync(new URL('./boss_admin.html', import.meta.url), 'utf8');
     assert.equal(admin.includes('wash-admin.html'), true);
     assert.equal(admin.includes("localStorage.setItem('baiqi_boss_admin_session', '1')"), true);
+    const fold = fs.readFileSync(new URL('./wash-fold.html', import.meta.url), 'utf8');
+    assert.equal(fold.includes('作業人'), true);
+    assert.equal(fold.includes('出貨人'), true);
+    assert.equal(fold.includes('operatorCanvas'), true);
+    assert.equal(fold.includes('shipperCanvas'), true);
+    const washAdmin = fs.readFileSync(new URL('./wash-admin.html', import.meta.url), 'utf8');
+    assert.equal(washAdmin.includes('作業人簽名'), true);
+    assert.equal(washAdmin.includes('出貨人簽名'), true);
+    assert.equal(washAdmin.includes('exportWashExcel'), true);
 });
 
 test('wash admin stays closed until the boss admin page has been opened', () => {

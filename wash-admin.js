@@ -62,6 +62,8 @@ export function snapshotWash(record) {
         foldDate: record.foldDate || '',
         foldSignedAt: record.foldSignedAt || '',
         foldSignature: record.foldSignature ? '有' : '',
+        foldOperatorSignature: (record.foldOperatorSignature || record.foldSignature) ? '有' : '',
+        foldShipperSignature: record.foldShipperSignature ? '有' : '',
         voidReason: record.voidReason || '',
         previousStatus: record.previousStatus || '',
     };
@@ -243,6 +245,8 @@ export function planUnfolder({ wash, inventoryById = new Map(), reason, actor, a
         foldDate: '',
         foldSignedAt: '',
         foldSignature: '',
+        foldOperatorSignature: '',
+        foldShipperSignature: '',
     };
     return {
         alreadyDone: false,
@@ -250,7 +254,7 @@ export function planUnfolder({ wash, inventoryById = new Map(), reason, actor, a
         inventoryChanges: reversed.changes,
         warnings: reversed.warnings,
         confirmText: [
-            `將把 ${wash.baseName} ${wash.department} 退回待折疊，折疊簽名會清除，卡片會再出現在折疊頁。`,
+            `將把 ${wash.baseName} ${wash.department} 退回待折疊，作業人與出貨人簽名會清除，卡片會再出現在折疊頁。`,
             confirmLines(reversed.changes).join('\n'),
             reversed.warnings.length ? `注意：\n${reversed.warnings.join('\n')}` : '',
         ].filter(Boolean).join('\n'),
@@ -258,6 +262,10 @@ export function planUnfolder({ wash, inventoryById = new Map(), reason, actor, a
             status: WASH_STATUS_PENDING,
             foldSignature: '',
             foldSignedAt: '',
+            foldOperatorSignature: '',
+            foldOperatorSignedAt: '',
+            foldShipperSignature: '',
+            foldShipperSignedAt: '',
             foldDate: '',
             audit: appendAudit(wash, {
                 ...stamp,
@@ -282,8 +290,8 @@ export function planFoldedEdit({ wash, next, inventoryById = new Map(), actor, a
         oldWash: wash,
         newWash: { ...wash, ...edited },
         inventoryById,
-        signature: wash.foldSignature,
-        timestamp: wash.foldSignedAt,
+        signature: wash.foldOperatorSignature || wash.foldSignature,
+        timestamp: wash.foldShipperSignedAt || wash.foldSignedAt,
     });
     const after = { ...snapshotWash(wash), ...edited };
     return {
@@ -328,9 +336,14 @@ export function planRestore({ wash, inventoryById = new Map(), reason, actor, at
         const applied = applyFoldWriteback({
             wash: { ...wash, status: WASH_STATUS_PENDING, deleted: false },
             inventoryById,
-            foldSignature: wash.foldSignature || 'admin-restore',
+            foldSignature: wash.foldOperatorSignature || wash.foldSignature || 'admin-restore',
             foldSignedAt: wash.foldSignedAt || stamp.at,
+            foldOperatorSignature: wash.foldOperatorSignature || wash.foldSignature || 'admin-restore',
+            foldOperatorSignedAt: wash.foldOperatorSignedAt || wash.foldSignedAt || stamp.at,
+            foldShipperSignature: wash.foldShipperSignature || '',
+            foldShipperSignedAt: wash.foldShipperSignedAt || '',
             foldDate: wash.foldDate,
+            requireShipper: !!wash.foldShipperSignature,
         });
         inventoryWrites = applied.inventoryWrites;
         inventoryChanges = applied.inventoryWrites.map(write => {

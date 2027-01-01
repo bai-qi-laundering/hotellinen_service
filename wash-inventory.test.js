@@ -53,17 +53,23 @@ test('fold write-back is a no-op after the card is already 已折疊', () => {
     const first = applyFoldWriteback({
         wash,
         inventoryById: new Map([[inventoryDocId('2027-01-01', '驛館 房務', '羽毛被'), { count: '1' }]]),
-        foldSignature: 'fold-sig',
-        foldSignedAt: '2027-01-01T16:00:00+08:00',
+        foldOperatorSignature: 'fold-sig',
+        foldOperatorSignedAt: '2027-01-01T16:00:00+08:00',
+        foldShipperSignature: 'ship-sig',
+        foldShipperSignedAt: '2027-01-01T16:01:00+08:00',
         foldDate: '2027-01-01',
     });
     assert.equal(first.alreadyDone, false);
     assert.equal(first.washPatch.status, WASH_STATUS_FOLDED);
+    assert.equal(first.washPatch.foldOperatorSignature, 'fold-sig');
+    assert.equal(first.washPatch.foldShipperSignature, 'ship-sig');
+    assert.equal(first.washPatch.foldSignature, 'fold-sig');
     assert.equal(first.inventoryWrites[0].data.count, '5');
     const second = applyFoldWriteback({
         wash: { ...wash, status: WASH_STATUS_FOLDED },
         inventoryById: new Map(),
-        foldSignature: 'fold-sig',
+        foldOperatorSignature: 'fold-sig',
+        foldShipperSignature: 'ship-sig',
         foldSignedAt: '2027-01-01T16:00:01+08:00',
         foldDate: '2027-01-01',
     });
@@ -86,10 +92,52 @@ test('fold still requires a signature', () => {
     }), /簽名/);
 });
 
+test('fold requires both operator and shipper signatures before write-back', () => {
+    assert.throws(() => applyFoldWriteback({
+        wash,
+        foldOperatorSignature: 'op-sig',
+        foldOperatorSignedAt: 't',
+        foldDate: '2027-01-01',
+    }), /出貨人/);
+    assert.throws(() => applyFoldWriteback({
+        wash,
+        foldShipperSignature: 'ship-sig',
+        foldShipperSignedAt: 't',
+        foldDate: '2027-01-01',
+    }), /作業人/);
+    const result = applyFoldWriteback({
+        wash,
+        foldOperatorSignature: 'op-sig',
+        foldOperatorSignedAt: '2027-01-01T16:00:00+08:00',
+        foldShipperSignature: 'ship-sig',
+        foldShipperSignedAt: '2027-01-01T16:01:00+08:00',
+        foldDate: '2027-01-01',
+    });
+    assert.equal(result.alreadyDone, false);
+    assert.equal(result.washPatch.foldOperatorSignature, 'op-sig');
+    assert.equal(result.washPatch.foldShipperSignature, 'ship-sig');
+    assert.equal(result.washPatch.foldOperatorSignedAt, '2027-01-01T16:00:00+08:00');
+    assert.equal(result.washPatch.foldShipperSignedAt, '2027-01-01T16:01:00+08:00');
+});
+
+test('legacy restore can write back with the old single fold signature', () => {
+    const result = applyFoldWriteback({
+        wash,
+        foldSignature: 'old-sig',
+        foldSignedAt: '2027-01-01T16:00:00+08:00',
+        foldDate: '2027-01-01',
+        requireShipper: false,
+    });
+    assert.equal(result.washPatch.foldSignature, 'old-sig');
+    assert.equal(result.washPatch.foldOperatorSignature, 'old-sig');
+    assert.equal(result.washPatch.foldShipperSignature, '');
+});
+
 test('a voided wash card cannot be folded', () => {
     assert.throws(() => applyFoldWriteback({
         wash: { ...wash, status: '已作廢' },
-        foldSignature: 'sig',
+        foldOperatorSignature: 'sig',
+        foldShipperSignature: 'ship',
         foldSignedAt: 't',
         foldDate: '2027-01-01',
     }), /作廢/);

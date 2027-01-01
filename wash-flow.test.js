@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pendingFoldCards, foldedHistoryCards, buildWashRecord } from './wash-flow.js';
+import { pendingFoldCards, foldedHistoryCards, buildWashRecord, foldOperatorSignatureOf, foldShipperSignatureOf, isLegacyFoldSignature } from './wash-flow.js';
 import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING } from './wash-config.js';
 
 const rows = [
@@ -37,4 +37,17 @@ test('a wash record starts as 待折疊', () => {
     });
     assert.equal(record.status, WASH_STATUS_PENDING);
     assert.equal(record.hotel, '驛館 房務');
+    assert.equal(record.foldOperatorSignature, '');
+    assert.equal(record.foldShipperSignature, '');
+});
+
+test('legacy fold signature is treated as 作業人 and new records keep both signatures', () => {
+    const legacy = { foldSignature: 'old-sig' };
+    const both = { foldOperatorSignature: 'op-sig', foldShipperSignature: 'ship-sig', foldSignature: 'op-sig' };
+    assert.equal(foldOperatorSignatureOf(legacy), 'old-sig');
+    assert.equal(foldShipperSignatureOf(legacy), '');
+    assert.equal(isLegacyFoldSignature(legacy), true);
+    assert.equal(foldOperatorSignatureOf(both), 'op-sig');
+    assert.equal(foldShipperSignatureOf(both), 'ship-sig');
+    assert.equal(isLegacyFoldSignature(both), false);
 });

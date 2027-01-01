@@ -68,20 +68,32 @@ export function mergeWashInventoryRecord(existing, incoming) {
     };
 }
 
-export function applyFoldWriteback({ wash, inventoryById = new Map(), foldSignature, foldSignedAt, foldDate }) {
+export function applyFoldWriteback({
+    wash, inventoryById = new Map(),
+    foldSignature, foldSignedAt,
+    foldOperatorSignature, foldOperatorSignedAt,
+    foldShipperSignature, foldShipperSignedAt,
+    foldDate, requireShipper = true,
+} = {}) {
     if (!wash) throw new Error('找不到這張洗滌單');
     if (wash.status === WASH_STATUS_FOLDED) {
         return { alreadyDone: true, washPatch: null, inventoryWrites: [] };
     }
     if (wash.status === WASH_STATUS_VOIDED || wash.deleted) throw new Error('這張單已作廢');
     if (wash.status !== WASH_STATUS_PENDING) throw new Error('這張單不是待折疊');
-    if (!foldSignature) throw new Error('請先簽名');
-    if (!foldSignedAt) throw new Error('缺少折疊時間');
+    const operator = String(foldOperatorSignature || foldSignature || '').trim();
+    const operatorAt = foldOperatorSignedAt || foldSignedAt || '';
+    const shipper = String(foldShipperSignature || '').trim();
+    const shipperAt = foldShipperSignedAt || foldSignedAt || operatorAt;
+    if (!operator) throw new Error('請作業人先簽名');
+    if (requireShipper && !shipper) throw new Error('請出貨人先簽名');
+    if (!operatorAt) throw new Error('缺少折疊時間');
     if (!foldDate) throw new Error('缺少折疊日期');
+    const completedAt = shipper ? shipperAt : operatorAt;
     const incoming = buildWashInventoryWrites(wash, {
         date: foldDate,
-        signature: foldSignature,
-        timestamp: foldSignedAt,
+        signature: operator,
+        timestamp: completedAt,
     });
     const inventoryWrites = incoming.map(record => {
         const merged = mergeWashInventoryRecord(inventoryById.get(record.id) || null, record);
@@ -95,8 +107,12 @@ export function applyFoldWriteback({ wash, inventoryById = new Map(), foldSignat
         alreadyDone: false,
         washPatch: {
             status: WASH_STATUS_FOLDED,
-            foldSignature,
-            foldSignedAt,
+            foldOperatorSignature: operator,
+            foldOperatorSignedAt: operatorAt,
+            foldShipperSignature: shipper,
+            foldShipperSignedAt: shipper ? shipperAt : '',
+            foldSignature: operator,
+            foldSignedAt: completedAt,
             foldDate,
         },
         inventoryWrites,
@@ -263,8 +279,8 @@ export function moveWashWriteback({
     const added = addWashWriteback({
         wash: { ...newWash, id: oldWash.id, foldDate },
         inventoryById: afterReverse,
-        signature: signature || oldWash.foldSignature || 'admin',
-        timestamp: timestamp || oldWash.foldSignedAt || '',
+        signature: signature || oldWash.foldOperatorSignature || oldWash.foldSignature || 'admin',
+        timestamp: timestamp || oldWash.foldShipperSignedAt || oldWash.foldSignedAt || oldWash.foldOperatorSignedAt || '',
         date: foldDate,
     });
     const finalById = applyWritesToMap(afterReverse, added.writes);

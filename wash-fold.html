@@ -10,7 +10,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { background: #f1f5f9; touch-action: manipulation; }
-        #signCanvas { display: block; width: 100%; height: 220px; background: #fff; border: 2px dashed #cbd5e1; border-radius: 0.5rem; touch-action: none; cursor: crosshair; }
+        #signModal { overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+        .sign-canvas { display: block; width: 100%; height: 150px; background: #fff; border: 2px dashed #cbd5e1; border-radius: 0.5rem; touch-action: none; cursor: crosshair; }
         .day-card { width: 100%; }
         @media (min-width: 768px) {
             #cardList { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-items: start; }
@@ -33,7 +34,7 @@
             <div class="flex items-end justify-between gap-2">
                 <div>
                     <h1 class="text-3xl font-black text-slate-900">折疊</h1>
-                    <p class="text-xs text-slate-500 font-bold">待折疊由舊到新。簽完寫回布品登記。</p>
+                    <p class="text-xs text-slate-500 font-bold">待折疊由舊到新。作業人與出貨人都簽完才寫回布品登記。</p>
                 </div>
                 <div class="flex flex-col gap-1 text-right">
                     <a href="wash.html" class="text-sm font-black text-blue-700">洗滌登記</a>
@@ -54,12 +55,18 @@
 
     <div id="signModal" class="hidden fixed inset-0 bg-black/70 flex items-start justify-center p-4 z-[10000]" onclick="if(event.target === this) closeSign()">
         <div class="bg-white p-4 rounded-3xl w-full max-w-sm" onclick="event.stopPropagation()">
-            <div class="flex justify-between items-center mb-3">
-                <h2 class="text-lg font-black text-blue-800">折疊人員簽名</h2>
-                <button type="button" onclick="clearCanvas()" class="text-sm text-red-500 font-bold px-3 py-2 rounded-lg bg-red-50 border border-red-200">清除重寫</button>
+            <h2 class="text-lg font-black text-blue-800 mb-2">折疊簽名</h2>
+            <p id="signHint" class="text-sm font-bold text-slate-600 mb-3">數量不能改。作業人與出貨人都簽完，才會加進當天布品登記的現場數量。</p>
+            <div class="flex justify-between items-center mb-2">
+                <h3 class="text-base font-black text-slate-800">作業人</h3>
+                <button type="button" onclick="clearCanvas('operator')" class="text-sm text-red-500 font-bold px-3 py-2 rounded-lg bg-red-50 border border-red-200">清除重寫</button>
             </div>
-            <p id="signHint" class="text-sm font-bold text-slate-600 mb-2">數量不能改。簽完會加進當天布品登記的現場數量。</p>
-            <canvas id="signCanvas"></canvas>
+            <canvas id="operatorCanvas" class="sign-canvas"></canvas>
+            <div class="flex justify-between items-center mt-4 mb-2">
+                <h3 class="text-base font-black text-slate-800">出貨人</h3>
+                <button type="button" onclick="clearCanvas('shipper')" class="text-sm text-red-500 font-bold px-3 py-2 rounded-lg bg-red-50 border border-red-200">清除重寫</button>
+            </div>
+            <canvas id="shipperCanvas" class="sign-canvas"></canvas>
             <div class="mt-4 flex gap-2">
                 <button type="button" onclick="closeSign()" class="flex-1 py-4 bg-gray-200 text-gray-700 rounded-xl font-bold text-xl">取消</button>
                 <button type="button" id="signConfirmBtn" onclick="confirmFold()" class="flex-1 py-4 bg-blue-600 text-white rounded-xl font-bold text-xl">確認簽名</button>
@@ -69,8 +76,8 @@
 
     <script type="module">
         import { WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js?v=20270101-wash-admin';
-        import { pendingFoldCards, foldedHistoryCards } from './wash-flow.js?v=20270101-wash-admin';
-        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-wash-admin';
+        import { pendingFoldCards, foldedHistoryCards, foldOperatorSignatureOf, foldShipperSignatureOf, foldCompletedAt, isLegacyFoldSignature } from './wash-flow.js?v=20270101-two-sig';
+        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-two-sig';
         import { setupWashPad, washSignaturePath } from './wash-sign.js?v=20270101-wash';
         import { taipeiParts, formatTaipeiStamp } from './special-time.js?v=20261027-inventory';
 
@@ -94,7 +101,8 @@
         let stApi = null;
         let docs = [];
         let historyOpen = false;
-        let pad = null;
+        let operatorPad = null;
+        let shipperPad = null;
         let activeId = '';
         let saving = false;
 
@@ -133,7 +141,8 @@
                 { id: 'wash-old', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 4 }, { item: '枕頭', qty: 8 }], washSignature: fakeSig, washSignedAt: '2026-12-30T09:10:00+08:00', washDate: '2026-12-30', status: WASH_STATUS_PENDING },
                 { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [{ item: '毛毯', qty: 2 }, { item: '床裙', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING },
                 { id: 'wash-new', baseName: '好六', department: '房務', hotel: '好六 房務', items: [{ item: '涼被', qty: 6 }], washSignature: fakeSig, washSignedAt: '2027-01-01T08:05:00+08:00', washDate: '2027-01-01', status: WASH_STATUS_PENDING },
-                { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:40:00+08:00', foldDate: '2026-12-29' },
+                { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldOperatorSignature: fakeSig, foldOperatorSignedAt: '2026-12-29T16:40:00+08:00', foldShipperSignature: fakeSig, foldShipperSignedAt: '2026-12-29T16:41:00+08:00', foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:41:00+08:00', foldDate: '2026-12-29' },
+                { id: 'wash-legacy', baseName: '捷絲旅', department: '房務', hotel: '捷絲旅 房務', items: [{ item: '枕頭', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-27T09:00:00+08:00', washDate: '2026-12-27', status: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-27T15:00:00+08:00', foldDate: '2026-12-27' },
                 { id: 'wash-void', baseName: '承億', department: '房務', hotel: '承億 房務', items: [{ item: '浴簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-28T10:00:00+08:00', washDate: '2026-12-28', status: WASH_STATUS_VOIDED, deleted: true, previousStatus: WASH_STATUS_PENDING },
             ];
             writeMock(seeded);
@@ -143,9 +152,13 @@
         function cardHtml(record, folded) {
             const items = (record.items || []).map(line => `<div class="py-2 border-b border-slate-100 font-black text-lg">${esc(line.item)} × ${esc(line.qty)}</div>`).join('');
             const washSig = record.washSignature ? `<a href="${esc(record.washSignature)}" target="_blank" rel="noopener" class="text-blue-700 font-black underline">洗滌簽名</a>` : '<span class="text-slate-400 font-bold">無洗滌簽名</span>';
-            const foldSig = folded && record.foldSignature ? `<a href="${esc(record.foldSignature)}" target="_blank" rel="noopener" class="text-blue-700 font-black underline">折疊簽名</a>` : '';
+            const operatorSig = foldOperatorSignatureOf(record);
+            const shipperSig = foldShipperSignatureOf(record);
+            const foldSig = folded
+                ? `${operatorSig ? `<a href="${esc(operatorSig)}" target="_blank" rel="noopener" class="text-blue-700 font-black underline">${isLegacyFoldSignature(record) ? '折疊簽名' : '作業人'}</a>` : ''}${shipperSig ? `<a href="${esc(shipperSig)}" target="_blank" rel="noopener" class="text-emerald-700 font-black underline">出貨人</a>` : ''}`
+                : '';
             const action = folded
-                ? `<p class="mt-3 text-sm font-black text-emerald-700">已折疊 ${esc(formatTaipeiStamp(record.foldSignedAt) || record.foldDate || '')}</p>`
+                ? `<p class="mt-3 text-sm font-black text-emerald-700">已折疊 ${esc(formatTaipeiStamp(foldCompletedAt(record)) || record.foldDate || '')}</p>`
                 : `<button type="button" data-fold="${esc(record.id)}" class="w-full mt-3 py-4 rounded-xl bg-blue-700 text-white font-black text-lg">簽名完成折疊</button>`;
             return `<article class="day-card bg-white rounded-2xl shadow border border-slate-200 p-4">
                 <h2 class="text-3xl font-black text-blue-950">${esc(record.baseName)}</h2>
@@ -182,16 +195,22 @@
         function openFoldSign(id) {
             activeId = id;
             document.getElementById('signModal').classList.remove('hidden');
-            requestAnimationFrame(() => { pad = setupWashPad(document.getElementById('signCanvas')); });
+            requestAnimationFrame(() => {
+                operatorPad = setupWashPad(document.getElementById('operatorCanvas'));
+                shipperPad = setupWashPad(document.getElementById('shipperCanvas'));
+            });
         }
         window.closeSign = function() { document.getElementById('signModal').classList.add('hidden'); };
-        window.clearCanvas = function() { pad?.clear(); };
+        window.clearCanvas = function(which) {
+            if (which === 'shipper') shipperPad?.clear();
+            else operatorPad?.clear();
+        };
 
-        async function storeSignature(dataUrl, id) {
+        async function storeSignature(dataUrl, id, kind) {
             if (useMock || !storage) return dataUrl;
             try {
                 const date = taipeiParts().date;
-                const file = stApi.ref(storage, washSignaturePath(date, id, 'fold', Date.now()));
+                const file = stApi.ref(storage, washSignaturePath(date, id, kind, Date.now()));
                 await stApi.uploadString(file, dataUrl, 'data_url');
                 return await stApi.getDownloadURL(file);
             } catch (error) {
@@ -202,7 +221,8 @@
 
         window.confirmFold = async function() {
             if (saving) return;
-            if (!pad?.hasInk()) return showMessage('請先在空白處簽名喔！');
+            if (!operatorPad?.hasInk()) return showMessage('請作業人先簽名喔！');
+            if (!shipperPad?.hasInk()) return showMessage('請出貨人先簽名喔！');
             const record = docs.find(row => row.id === activeId);
             if (!record) return showMessage('找不到這張洗滌單');
             if (record.status === WASH_STATUS_VOIDED || record.deleted) return showMessage('這張單已作廢，不能折疊');
@@ -212,17 +232,25 @@
             btn.innerText = '送出中…';
             try {
                 const stamp = taipeiParts();
-                const signature = await storeSignature(pad.dataUrl(), record.id);
+                const operatorSignature = await storeSignature(operatorPad.dataUrl(), record.id, 'fold-operator');
+                const shipperSignature = await storeSignature(shipperPad.dataUrl(), record.id, 'fold-shipper');
                 const foldSignedAt = `${stamp.date}T${stamp.time}+08:00`;
+                const foldPayload = {
+                    foldOperatorSignature: operatorSignature,
+                    foldOperatorSignedAt: foldSignedAt,
+                    foldShipperSignature: shipperSignature,
+                    foldShipperSignedAt: foldSignedAt,
+                    foldSignature: operatorSignature,
+                    foldSignedAt,
+                    foldDate: stamp.date,
+                };
                 if (useMock) {
                     const inventory = readMockInventory();
                     const inventoryById = new Map(Object.entries(inventory));
                     const result = applyFoldWriteback({
                         wash: record,
                         inventoryById,
-                        foldSignature: signature,
-                        foldSignedAt,
-                        foldDate: stamp.date,
+                        ...foldPayload,
                     });
                     if (!result.alreadyDone) {
                         for (const write of result.inventoryWrites) inventory[write.id] = write.data;
@@ -242,9 +270,7 @@
                         const preview = applyFoldWriteback({
                             wash,
                             inventoryById: new Map(),
-                            foldSignature: signature,
-                            foldSignedAt,
-                            foldDate: stamp.date,
+                            ...foldPayload,
                         });
                         if (preview.alreadyDone) return;
                         const inventoryById = new Map();
@@ -255,9 +281,7 @@
                         const result = applyFoldWriteback({
                             wash,
                             inventoryById,
-                            foldSignature: signature,
-                            foldSignedAt,
-                            foldDate: stamp.date,
+                            ...foldPayload,
                         });
                         if (result.alreadyDone) return;
                         for (const write of result.inventoryWrites) {
