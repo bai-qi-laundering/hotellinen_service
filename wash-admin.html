@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <title>老闆後台 - 洗滌登記</title>
+    <script src="firebase-guard.js?v=20261212-guard"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="inventory-hotel.js?v=20261110-pin-hotel"></script>
+    <style>
+        body { background-color: #f8f9fa; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; }
+        .status-pending { background: #dbeafe; color: #1e40af; }
+        .status-folded { background: #d1fae5; color: #065f46; }
+        .status-voided { background: #fee2e2; color: #991b1b; }
+        .sig-img { max-height: 48px; max-width: 120px; background: #fff; border: 1px solid #dee2e6; border-radius: 4px; }
+        @media (min-width: 900px) {
+            #recordList { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+        }
+    </style>
+</head>
+<body class="p-3 md:p-6 pb-24">
+    <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 bg-green-700 text-white px-5 py-3 rounded-full shadow-lg transition-opacity duration-300 opacity-0 pointer-events-none z-[2000] font-bold">已更新</div>
+
+    <div id="gateView" class="hidden max-w-lg mx-auto mt-16 card p-6 text-center">
+        <h1 class="text-2xl font-black text-gray-900 mb-3">洗滌登記後台</h1>
+        <p class="text-gray-700 font-bold leading-relaxed mb-6">請先開啟老闆後台，再從那裡進入。現場頁沒有這個入口。</p>
+        <a href="boss_admin.html" class="inline-block w-full py-3 bg-blue-600 text-white rounded-xl font-black">前往老闆後台</a>
+    </div>
+
+    <div id="appView" class="hidden max-w-[1100px] mx-auto">
+        <div class="flex justify-between items-start gap-3 mb-4 border-b pb-4">
+            <div>
+                <h1 class="text-3xl font-black text-gray-900 tracking-tight">洗滌登記後台</h1>
+                <p class="text-sm text-gray-500 font-bold mt-1">改錯單、作廢、恢復。已折疊的修改會同步扣回或加回布品登記。</p>
+            </div>
+            <a href="boss_admin.html" class="shrink-0 bg-gray-800 text-white px-3 py-2 rounded-xl font-bold text-sm">老闆後台</a>
+        </div>
+        <p id="mockBanner" class="hidden mb-4 text-sm font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded-lg px-3 py-2">練習模式：資料只在這台裝置，不會寫進正式資料庫。</p>
+        <p id="banner" class="hidden mb-4 text-sm font-bold text-red-800 bg-red-100 border border-red-300 rounded-lg px-3 py-2"></p>
+
+        <div class="card p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <label class="text-sm font-bold text-gray-600">開始日期
+                <input id="fltStart" type="date" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()">
+            </label>
+            <label class="text-sm font-bold text-gray-600">結束日期
+                <input id="fltEnd" type="date" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()">
+            </label>
+            <label class="text-sm font-bold text-gray-600">飯店
+                <select id="fltHotel" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()"></select>
+            </label>
+            <label class="text-sm font-bold text-gray-600">部門
+                <select id="fltDept" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()"></select>
+            </label>
+            <label class="text-sm font-bold text-gray-600">狀態
+                <select id="fltStatus" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" onchange="render()">
+                    <option value="">全部</option>
+                    <option value="待折疊">待折疊</option>
+                    <option value="已折疊">已折疊</option>
+                    <option value="已作廢">已作廢</option>
+                </select>
+            </label>
+            <label class="text-sm font-bold text-gray-600">操作人
+                <input id="actorName" class="mt-1 w-full border rounded-lg px-3 py-2 font-bold" value="老闆" maxlength="20">
+            </label>
+        </div>
+        <p class="text-sm font-bold text-gray-500 mb-3">共 <span id="recordCount" class="text-blue-600">0</span> 筆，新到舊</p>
+        <div id="recordList" class="space-y-3"></div>
+    </div>
+
+    <div id="editModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-end sm:items-center justify-center p-3">
+        <div class="bg-white rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-4">
+            <h2 class="text-xl font-black mb-3">修改洗滌單</h2>
+            <label class="block text-sm font-bold text-gray-600 mb-2">飯店
+                <select id="editHotel" class="mt-1 w-full border rounded-lg px-3 py-3 font-bold" onchange="editHotelChanged()"></select>
+            </label>
+            <label class="block text-sm font-bold text-gray-600 mb-2">部門
+                <select id="editDept" class="mt-1 w-full border rounded-lg px-3 py-3 font-bold"></select>
+            </label>
+            <div id="editItems" class="space-y-2 my-3"></div>
+            <button type="button" onclick="addEditItem()" class="w-full py-2 mb-3 bg-blue-50 text-blue-800 rounded-lg font-bold">新增品項</button>
+            <div class="flex gap-2">
+                <button type="button" onclick="closeEdit()" class="flex-1 py-3 bg-gray-200 rounded-xl font-bold">取消</button>
+                <button type="button" onclick="previewEdit()" class="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black">下一步</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="reasonModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center p-3">
+        <div class="bg-white rounded-2xl w-full max-w-md p-4">
+            <h2 id="reasonTitle" class="text-xl font-black mb-3">原因</h2>
+            <textarea id="reasonText" class="w-full border rounded-lg p-3 font-bold min-h-[90px]" placeholder="請填原因"></textarea>
+            <div class="flex gap-2 mt-3">
+                <button type="button" onclick="closeReason()" class="flex-1 py-3 bg-gray-200 rounded-xl font-bold">取消</button>
+                <button type="button" onclick="previewReasonAction()" class="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black">下一步</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="confirmModal" class="hidden fixed inset-0 bg-black/60 z-[11000] flex items-center justify-center p-3">
+        <div class="bg-white rounded-2xl w-full max-w-lg p-4 max-h-[92vh] overflow-y-auto">
+            <h2 class="text-xl font-black mb-3">請確認這次會改什麼</h2>
+            <pre id="confirmText" class="whitespace-pre-wrap text-sm font-bold text-gray-800 bg-gray-50 rounded-xl p-3 mb-4"></pre>
+            <div class="flex gap-2">
+                <button type="button" onclick="closeConfirm()" class="flex-1 py-3 bg-gray-200 rounded-xl font-bold">取消</button>
+                <button type="button" id="confirmBtn" onclick="commitPlan()" class="flex-1 py-3 bg-red-600 text-white rounded-xl font-black">確定執行</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="auditModal" class="hidden fixed inset-0 bg-black/60 z-[10000] flex items-center justify-center p-3">
+        <div class="bg-white rounded-2xl w-full max-w-lg p-4 max-h-[92vh] overflow-y-auto">
+            <h2 class="text-xl font-black mb-3">修改紀錄</h2>
+            <div id="auditBody" class="space-y-3"></div>
+            <button type="button" onclick="closeAudit()" class="w-full mt-4 py-3 bg-gray-200 rounded-xl font-bold">關閉</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList } from './wash-config.js?v=20270101-wash-admin';
+        import {
+            canOpenWashAdmin, filterWashRecords, inventoryIdsForPlan, planFoldedEdit, planPendingEdit,
+            planRestore, planUnfolder, planVoid,
+        } from './wash-admin.js?v=20270101-wash-admin';
+        import { applyFoldWriteback } from './wash-inventory.js?v=20270101-wash-admin';
+        import { taipeiParts, formatTaipeiStamp } from './special-time.js?v=20261027-inventory';
+        import { FALLBACK_HOTELS } from './special-config.js?v=20261027-special';
+
+        const pageParams = new URLSearchParams(location.search);
+        const useMock = pageParams.get('mock') === '1';
+        const MOCK_KEY = 'baiqi_wash_records_mock_v1';
+        const MOCK_INV_KEY = 'baiqi_wash_inventory_mock_v1';
+        const firebaseConfig = {
+            apiKey: 'AIzaSyBEXcnXOKRags29CvhM6TKe3N-zty-ela4',
+            authDomain: 'hotel-inventory-3a1ad.firebaseapp.com',
+            projectId: 'hotel-inventory-3a1ad',
+            storageBucket: 'hotel-inventory-3a1ad.firebasestorage.app',
+            messagingSenderId: '363844184412',
+            appId: '1:363844184412:web:66cdd6425d53bde75f3999',
+        };
+        const fakeSig = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80"><rect width="240" height="80" fill="white"/><path d="M20 50 C60 10, 90 70, 140 30 S200 60, 220 40" stroke="black" fill="none" stroke-width="3"/></svg>');
+
+        let db = null;
+        let fsApi = null;
+        let docs = [];
+        let masterData = [];
+        let hotelChoices = [];
+        let editingId = '';
+        let pendingAction = null;
+        let pendingPlan = null;
+        let saving = false;
+
+        const mockTemplate = () => {
+            const rows = [];
+            for (const hotel of FALLBACK_HOTELS) {
+                rows.push({ baseName: hotel, deptName: '房務', hotel: `${hotel} 房務`, item: '床單' });
+                rows.push({ baseName: hotel, deptName: '特處', hotel: `${hotel} 特處`, item: '特處床單' });
+            }
+            return rows;
+        };
+
+        function esc(value) {
+            return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+        }
+        function toast(text) {
+            const el = document.getElementById('toast');
+            el.textContent = text;
+            el.classList.remove('opacity-0');
+            setTimeout(() => el.classList.add('opacity-0'), 2500);
+        }
+        function showBanner(text) {
+            const el = document.getElementById('banner');
+            el.textContent = text;
+            el.classList.toggle('hidden', !text);
+        }
+        function actor() { return document.getElementById('actorName').value.trim() || '老闆'; }
+        function nowStamp() {
+            const stamp = taipeiParts();
+            return `${stamp.date}T${stamp.time}+08:00`;
+        }
+        function readMock() {
+            try { return JSON.parse(localStorage.getItem(MOCK_KEY) || '[]'); } catch { return []; }
+        }
+        function writeMock(rows) { localStorage.setItem(MOCK_KEY, JSON.stringify(rows)); }
+        function readMockInventory() {
+            try { return JSON.parse(localStorage.getItem(MOCK_INV_KEY) || '{}'); } catch { return {}; }
+        }
+        function writeMockInventory(map) { localStorage.setItem(MOCK_INV_KEY, JSON.stringify(map)); }
+
+        function seedMock() {
+            const existing = readMock();
+            if (existing.length) return existing;
+            const seeded = [
+                { id: 'wash-old', baseName: '驛館', department: '房務', hotel: '驛館 房務', items: [{ item: '羽毛被', qty: 4 }, { item: '枕頭', qty: 8 }], washSignature: fakeSig, washSignedAt: '2026-12-30T09:10:00+08:00', washDate: '2026-12-30', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-mid', baseName: '日航', department: '房務', hotel: '日航 房務', items: [{ item: '毛毯', qty: 2 }, { item: '床裙', qty: 3 }], washSignature: fakeSig, washSignedAt: '2026-12-31T14:20:00+08:00', washDate: '2026-12-31', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-new', baseName: '好六', department: '房務', hotel: '好六 房務', items: [{ item: '涼被', qty: 6 }], washSignature: fakeSig, washSignedAt: '2027-01-01T08:05:00+08:00', washDate: '2027-01-01', status: WASH_STATUS_PENDING, audit: [] },
+                { id: 'wash-done', baseName: '文七', department: '房務', hotel: '文七 房務', items: [{ item: '窗簾', qty: 1 }, { item: '門簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-29T11:00:00+08:00', washDate: '2026-12-29', status: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-29T16:40:00+08:00', foldDate: '2026-12-29', audit: [] },
+                { id: 'wash-void', baseName: '承億', department: '房務', hotel: '承億 房務', items: [{ item: '浴簾', qty: 2 }], washSignature: fakeSig, washSignedAt: '2026-12-28T10:00:00+08:00', washDate: '2026-12-28', status: WASH_STATUS_VOIDED, deleted: true, previousStatus: WASH_STATUS_FOLDED, foldSignature: fakeSig, foldSignedAt: '2026-12-28T15:00:00+08:00', foldDate: '2026-12-28', voidReason: '示範作廢', audit: [{ at: '2026-12-28T18:00:00+08:00', actor: '老闆', action: '作廢', reason: '示範作廢', before: { status: '已折疊' }, after: { status: '已作廢' }, inventoryChanges: [], warnings: [] }] },
+            ];
+            writeMock(seeded);
+            const inventory = {};
+            for (const row of seeded.filter(item => item.status === WASH_STATUS_FOLDED)) {
+                const result = applyFoldWriteback({
+                    wash: { ...row, status: WASH_STATUS_PENDING },
+                    inventoryById: new Map(Object.entries(inventory)),
+                    foldSignature: row.foldSignature,
+                    foldSignedAt: row.foldSignedAt,
+                    foldDate: row.foldDate,
+                });
+                for (const write of result.inventoryWrites) inventory[write.id] = write.data;
+            }
+            inventory[ '2026-12-29_文七 房務_窗簾' ] = {
+                ...(inventory['2026-12-29_文七 房務_窗簾'] || {}),
+                count: '3',
+                washSourceIds: ['wash-done'],
+            };
+            writeMockInventory(inventory);
+            return seeded;
+        }
+
+        function applyTemplate(rows) {
+            masterData = rows || [];
+            hotelChoices = washHotelList(masterData).hotels;
+            fillFilters();
+        }
+        function fillFilters() {
+            const hotels = [...new Set(docs.map(row => row.baseName).filter(Boolean))];
+            const depts = [...new Set(docs.map(row => row.department).filter(Boolean))];
+            const hotelSel = document.getElementById('fltHotel');
+            const deptSel = document.getElementById('fltDept');
+            const hotelVal = hotelSel.value;
+            const deptVal = deptSel.value;
+            hotelSel.innerHTML = `<option value="">全部</option>` + hotels.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+            deptSel.innerHTML = `<option value="">全部</option>` + depts.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+            hotelSel.value = hotels.includes(hotelVal) ? hotelVal : '';
+            deptSel.value = depts.includes(deptVal) ? deptVal : '';
+        }
+
+        function statusClass(status) {
+            if (status === WASH_STATUS_FOLDED) return 'status-folded';
+            if (status === WASH_STATUS_VOIDED) return 'status-voided';
+            return 'status-pending';
+        }
+        function itemsText(record) {
+            return (record.items || []).map(line => `${esc(line.item)} × ${esc(line.qty)}`).join('、') || '無品項';
+        }
+        function sigLink(url, label) {
+            if (!url) return `<span class="text-gray-400 font-bold">${label}：無</span>`;
+            return `<a href="${esc(url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-2 text-blue-700 font-black"><img src="${esc(url)}" alt="${esc(label)}" class="sig-img">${esc(label)}</a>`;
+        }
+
+        window.render = function() {
+            fillFilters();
+            const rows = filterWashRecords(docs, {
+                start: document.getElementById('fltStart').value,
+                end: document.getElementById('fltEnd').value,
+                hotel: document.getElementById('fltHotel').value,
+                department: document.getElementById('fltDept').value,
+                status: document.getElementById('fltStatus').value,
+            });
+            document.getElementById('recordCount').textContent = String(rows.length);
+            const host = document.getElementById('recordList');
+            if (!rows.length) {
+                host.innerHTML = '<p class="text-gray-500 font-bold py-10 text-center">這個條件沒有洗滌單</p>';
+                return;
+            }
+            host.innerHTML = rows.map(record => {
+                const actions = [];
+                if (record.status === WASH_STATUS_PENDING) {
+                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black whitespace-nowrap">修改</button>`);
+                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black whitespace-nowrap">作廢</button>`);
+                } else if (record.status === WASH_STATUS_FOLDED) {
+                    actions.push(`<button type="button" data-edit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-blue-600 text-white font-black whitespace-nowrap">修改</button>`);
+                    actions.push(`<button type="button" data-undo="${esc(record.id)}" class="flex-1 py-3 px-2 rounded-xl bg-amber-500 text-white font-black whitespace-nowrap text-sm">退回待折疊</button>`);
+                    actions.push(`<button type="button" data-void="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-red-600 text-white font-black whitespace-nowrap">作廢</button>`);
+                } else if (record.status === WASH_STATUS_VOIDED) {
+                    actions.push(`<button type="button" data-restore="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white font-black whitespace-nowrap">恢復</button>`);
+                }
+                actions.push(`<button type="button" data-audit="${esc(record.id)}" class="flex-1 py-3 rounded-xl bg-gray-100 text-gray-800 font-black whitespace-nowrap">紀錄</button>`);
+                return `<article class="card p-4">
+                    <div class="flex justify-between gap-2 items-start">
+                        <div>
+                            <h2 class="text-2xl font-black text-gray-900">${esc(record.baseName)} <span class="text-lg text-gray-600">${esc(record.department)}</span></h2>
+                            <p class="text-sm font-bold text-gray-500 mt-1">洗滌 ${esc(formatTaipeiStamp(record.washSignedAt) || record.washDate || '')}</p>
+                        </div>
+                        <span class="px-3 py-1 rounded-full text-sm font-black ${statusClass(record.status)}">${esc(record.status)}</span>
+                    </div>
+                    <p class="mt-3 font-black text-gray-800">${itemsText(record)}</p>
+                    <div class="mt-3 flex flex-col gap-2">${sigLink(record.washSignature, '洗滌簽名')}</div>
+                    <p class="mt-2 text-sm font-bold text-gray-600">折疊 ${esc(formatTaipeiStamp(record.foldSignedAt) || record.foldDate || '尚未折疊')}　折疊日 ${esc(record.foldDate || '—')}</p>
+                    <div class="mt-2">${record.status === WASH_STATUS_FOLDED || record.foldSignature ? sigLink(record.foldSignature, '折疊簽名') : ''}</div>
+                    ${record.voidReason ? `<p class="mt-2 text-sm font-bold text-red-700">作廢原因：${esc(record.voidReason)}</p>` : ''}
+                    <div class="mt-3 flex flex-wrap gap-2">${actions.join('')}</div>
+                </article>`;
+            }).join('');
+            host.querySelectorAll('[data-edit]').forEach(btn => btn.onclick = () => openEdit(btn.dataset.edit));
+            host.querySelectorAll('[data-void]').forEach(btn => btn.onclick = () => openReason('void', btn.dataset.void));
+            host.querySelectorAll('[data-undo]').forEach(btn => btn.onclick = () => openReason('undo', btn.dataset.undo));
+            host.querySelectorAll('[data-restore]').forEach(btn => btn.onclick = () => openReason('restore', btn.dataset.restore));
+            host.querySelectorAll('[data-audit]').forEach(btn => btn.onclick = () => openAudit(btn.dataset.audit));
+        };
+
+        function currentRecord(id) {
+            return docs.find(row => row.id === id);
+        }
+        function hotelChoice(baseName) {
+            return hotelChoices.find(row => row.hotel === baseName) || { hotel: baseName, departments: ['房務'] };
+        }
+        function resolveHotel(baseName, department) {
+            return window.InventoryHotel
+                ? window.InventoryHotel.resolve(baseName, department, masterData)
+                : `${baseName} ${department}`.trim();
+        }
+
+        function renderEditItems(items) {
+            const host = document.getElementById('editItems');
+            host.innerHTML = (items || []).map((line, index) => `
+                <div class="flex gap-2 items-center">
+                    <select data-edit-item="${index}" class="flex-1 border rounded-lg px-2 py-3 font-bold">
+                        ${WASH_ITEMS.map(item => `<option value="${esc(item)}" ${item === line.item ? 'selected' : ''}>${esc(item)}</option>`).join('')}
+                    </select>
+                    <input data-edit-qty="${index}" class="w-20 border rounded-lg px-2 py-3 font-black text-center" inputmode="numeric" value="${esc(line.qty)}">
+                    <button type="button" data-remove-item="${index}" class="px-3 py-3 bg-red-50 text-red-700 rounded-lg font-black">刪</button>
+                </div>`).join('');
+            host.querySelectorAll('[data-remove-item]').forEach(btn => {
+                btn.onclick = () => {
+                    const next = readEditItems().filter((_, index) => index !== Number(btn.dataset.removeItem));
+                    renderEditItems(next);
+                };
+            });
+        }
+        function readEditItems() {
+            return [...document.querySelectorAll('#editItems [data-edit-item]')].map((sel, index) => ({
+                item: sel.value,
+                qty: document.querySelector(`[data-edit-qty="${index}"]`)?.value,
+            }));
+        }
+        window.addEditItem = function() {
+            renderEditItems([...readEditItems(), { item: WASH_ITEMS[0], qty: 1 }]);
+        };
+        window.editHotelChanged = function() {
+            const base = document.getElementById('editHotel').value;
+            const choice = hotelChoice(base);
+            document.getElementById('editDept').innerHTML = choice.departments.map(dept => `<option value="${esc(dept)}">${esc(dept)}</option>`).join('');
+        };
+        function openEdit(id) {
+            const record = currentRecord(id);
+            if (!record) return;
+            editingId = id;
+            const hotelSel = document.getElementById('editHotel');
+            const names = hotelChoices.map(row => row.hotel);
+            if (record.baseName && !names.includes(record.baseName)) names.unshift(record.baseName);
+            hotelSel.innerHTML = names.map(name => `<option value="${esc(name)}" ${name === record.baseName ? 'selected' : ''}>${esc(name)}</option>`).join('');
+            window.editHotelChanged();
+            document.getElementById('editDept').value = record.department;
+            renderEditItems(record.items || []);
+            document.getElementById('editModal').classList.remove('hidden');
+        }
+        window.closeEdit = function() { document.getElementById('editModal').classList.add('hidden'); };
+
+        function openReason(action, id) {
+            pendingAction = { action, id };
+            document.getElementById('reasonTitle').textContent = action === 'void' ? '作廢原因' : action === 'undo' ? '退回原因' : '恢復原因';
+            document.getElementById('reasonText').value = '';
+            document.getElementById('reasonModal').classList.remove('hidden');
+        }
+        window.closeReason = function() { document.getElementById('reasonModal').classList.add('hidden'); };
+
+        async function loadInventoryMap(ids) {
+            const map = new Map();
+            if (useMock) {
+                const inventory = readMockInventory();
+                for (const id of ids) if (inventory[id]) map.set(id, inventory[id]);
+                return map;
+            }
+            if (!db) throw new Error('尚未連上資料庫');
+            for (const id of ids) {
+                const snap = await fsApi.getDoc(fsApi.doc(db, 'inventory_records', id));
+                if (snap.exists()) map.set(id, snap.data());
+            }
+            return map;
+        }
+
+        async function buildPlan(action, record, extra = {}) {
+            const at = nowStamp();
+            const who = actor();
+            if (action === 'edit-pending') {
+                return planPendingEdit({ wash: record, next: extra.next, actor: who, at });
+            }
+            if (action === 'edit-folded') {
+                const inventoryById = await loadInventoryMap(inventoryIdsForPlan(record, extra.next));
+                return planFoldedEdit({ wash: record, next: extra.next, inventoryById, actor: who, at });
+            }
+            if (action === 'void') {
+                const inventoryById = record.status === WASH_STATUS_FOLDED ? await loadInventoryMap(inventoryIdsForPlan(record)) : new Map();
+                return planVoid({ wash: record, inventoryById, reason: extra.reason, actor: who, at });
+            }
+            if (action === 'undo') {
+                const inventoryById = await loadInventoryMap(inventoryIdsForPlan(record));
+                return planUnfolder({ wash: record, inventoryById, reason: extra.reason, actor: who, at });
+            }
+            if (action === 'restore') {
+                const inventoryById = record.previousStatus === WASH_STATUS_FOLDED ? await loadInventoryMap(inventoryIdsForPlan(record)) : new Map();
+                return planRestore({ wash: record, inventoryById, reason: extra.reason, actor: who, at });
+            }
+            throw new Error('未知的操作');
+        }
+
+        function showConfirm(plan, action, record, extra) {
+            pendingPlan = { plan, action, record, extra };
+            document.getElementById('confirmText').textContent = plan.confirmText;
+            document.getElementById('confirmModal').classList.remove('hidden');
+        }
+        window.closeConfirm = function() { document.getElementById('confirmModal').classList.add('hidden'); };
+
+        window.previewEdit = async function() {
+            const record = currentRecord(editingId);
+            if (!record) return;
+            try {
+                const baseName = document.getElementById('editHotel').value;
+                const department = document.getElementById('editDept').value;
+                const next = {
+                    baseName,
+                    department,
+                    hotel: resolveHotel(baseName, department),
+                    items: readEditItems(),
+                };
+                const action = record.status === WASH_STATUS_FOLDED ? 'edit-folded' : 'edit-pending';
+                const plan = await buildPlan(action, record, { next });
+                window.closeEdit();
+                showConfirm(plan, action, record, { next });
+            } catch (error) {
+                alert(error.message || '無法預覽修改');
+            }
+        };
+
+        window.previewReasonAction = async function() {
+            if (!pendingAction) return;
+            const record = currentRecord(pendingAction.id);
+            if (!record) return;
+            try {
+                const reason = document.getElementById('reasonText').value;
+                if (pendingAction.action === 'void' && !reason.trim()) throw new Error('請填寫原因');
+                const plan = await buildPlan(pendingAction.action, record, { reason });
+                window.closeReason();
+                showConfirm(plan, pendingAction.action, record, { reason });
+            } catch (error) {
+                alert(error.message || '無法預覽');
+            }
+        };
+
+        function applyMockPlan(record, plan) {
+            const inventory = readMockInventory();
+            for (const write of plan.inventoryWrites || []) {
+                if (write?.data) inventory[write.id] = write.data;
+            }
+            writeMockInventory(inventory);
+            const next = readMock().map(row => row.id === record.id ? { ...row, ...plan.washPatch } : row);
+            writeMock(next);
+            docs = next;
+        }
+
+        async function commitLive(record, action, extra) {
+            await fsApi.runTransaction(db, async tx => {
+                const washRef = fsApi.doc(db, 'wash_records', record.id);
+                const washSnap = await tx.get(washRef);
+                if (!washSnap.exists()) throw new Error('這張洗滌單已不存在');
+                const wash = { id: washSnap.id, ...washSnap.data() };
+                const ids = inventoryIdsForPlan(wash, extra.next);
+                const inventoryById = new Map();
+                for (const id of ids) {
+                    const snap = await tx.get(fsApi.doc(db, 'inventory_records', id));
+                    if (snap.exists()) inventoryById.set(id, snap.data());
+                }
+                const at = nowStamp();
+                const who = actor();
+                let plan;
+                if (action === 'edit-pending') plan = planPendingEdit({ wash, next: extra.next, actor: who, at });
+                else if (action === 'edit-folded') plan = planFoldedEdit({ wash, next: extra.next, inventoryById, actor: who, at });
+                else if (action === 'void') plan = planVoid({ wash, inventoryById, reason: extra.reason, actor: who, at });
+                else if (action === 'undo') plan = planUnfolder({ wash, inventoryById, reason: extra.reason, actor: who, at });
+                else if (action === 'restore') plan = planRestore({ wash, inventoryById, reason: extra.reason, actor: who, at });
+                else throw new Error('未知的操作');
+                if (plan.alreadyDone) return;
+                for (const write of plan.inventoryWrites || []) {
+                    if (!write?.data) continue;
+                    tx.set(fsApi.doc(db, 'inventory_records', write.id), write.data, { merge: true });
+                }
+                tx.set(washRef, plan.washPatch, { merge: true });
+            });
+        }
+
+        window.commitPlan = async function() {
+            if (saving || !pendingPlan) return;
+            saving = true;
+            const btn = document.getElementById('confirmBtn');
+            btn.disabled = true;
+            btn.textContent = '執行中…';
+            try {
+                const { plan, action, record, extra } = pendingPlan;
+                if (plan.alreadyDone) {
+                    toast(plan.confirmText);
+                } else if (useMock) {
+                    const fresh = currentRecord(record.id);
+                    const livePlan = await buildPlan(action, fresh, extra);
+                    applyMockPlan(fresh, livePlan);
+                    toast(livePlan.warnings?.length ? `已更新。${livePlan.warnings.join(' ')}` : '已更新');
+                } else {
+                    if (!db) throw new Error('尚未連上資料庫');
+                    await commitLive(record, action, extra);
+                    toast(plan.warnings?.length ? `已更新。${plan.warnings.join(' ')}` : '已更新');
+                }
+                window.closeConfirm();
+                render();
+            } catch (error) {
+                const text = String(error?.message || '');
+                alert(/permission|insufficient/i.test(text)
+                    ? '無法寫入（Firebase 權限不足）。這次沒有完成。'
+                    : (text || '執行失敗，請再試一次。'));
+            } finally {
+                saving = false;
+                btn.disabled = false;
+                btn.textContent = '確定執行';
+            }
+        };
+
+        function snapText(snap) {
+            if (!snap) return '—';
+            const items = (snap.items || []).map(line => `${line.item}×${line.qty}`).join('、');
+            return `${snap.baseName || ''} ${snap.department || ''}｜${snap.status || ''}｜${items || '無品項'}`;
+        }
+        function openAudit(id) {
+            const record = currentRecord(id);
+            const rows = record?.audit || [];
+            document.getElementById('auditBody').innerHTML = rows.length ? rows.slice().reverse().map(entry => `
+                <div class="border rounded-xl p-3">
+                    <p class="font-black">${esc(entry.action)}　${esc(entry.actor)}　${esc(formatTaipeiStamp(entry.at) || entry.at)}</p>
+                    ${entry.reason ? `<p class="text-sm font-bold text-gray-600">原因：${esc(entry.reason)}</p>` : ''}
+                    <p class="text-sm font-bold text-gray-600 mt-1">改前：${esc(snapText(entry.before))}</p>
+                    <p class="text-sm font-bold text-gray-600">改後：${esc(snapText(entry.after))}</p>
+                    ${(entry.inventoryChanges || []).map(change => `<p class="text-sm font-bold text-blue-800">${esc(change.date)} ${esc(change.hotel)} ${esc(change.item)}：${esc(change.before)} → ${esc(change.after)}</p>`).join('')}
+                    ${(entry.warnings || []).map(text => `<p class="text-sm font-bold text-amber-800">${esc(text)}</p>`).join('')}
+                </div>`).join('') : '<p class="font-bold text-gray-500">還沒有修改紀錄</p>';
+            document.getElementById('auditModal').classList.remove('hidden');
+        }
+        window.closeAudit = function() { document.getElementById('auditModal').classList.add('hidden'); };
+
+        async function boot() {
+            if (!canOpenWashAdmin({ mock: useMock, storage: localStorage })) {
+                document.getElementById('gateView').classList.remove('hidden');
+                return;
+            }
+            document.getElementById('appView').classList.remove('hidden');
+            if (useMock) {
+                document.getElementById('mockBanner').classList.remove('hidden');
+                applyTemplate(mockTemplate());
+                docs = seedMock();
+                render();
+                return;
+            }
+            applyTemplate(FALLBACK_HOTELS.map(hotel => ({ baseName: hotel, deptName: '房務', hotel: `${hotel} 房務`, item: '床單' })));
+            render();
+            try {
+                const appMod = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js');
+                fsApi = await import('https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js');
+                const app = appMod.initializeApp(firebaseConfig);
+                db = fsApi.initializeFirestore(app, { localCache: fsApi.memoryLocalCache(), experimentalForceLongPolling: true });
+                const snap = await fsApi.getDoc(fsApi.doc(db, 'inventory_config', 'master_template'));
+                if (snap.exists() && Array.isArray(snap.data().items)) applyTemplate(snap.data().items);
+                fsApi.onSnapshot(fsApi.collection(db, 'wash_records'), snapAll => {
+                    docs = snapAll.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+                    render();
+                }, error => showBanner('洗滌單查詢失敗：' + error.message));
+            } catch (error) {
+                console.warn(error);
+                showBanner('連不上資料庫。可以先看畫面；正式寫入需要網路與 Firebase 權限。');
+            }
+        }
+        boot();
+    </script>
+</body>
+</html>

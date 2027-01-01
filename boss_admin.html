@@ -139,7 +139,7 @@
         <div class="flex justify-between items-end mb-6 border-b pb-4 relative z-50">
             <div class="flex items-center gap-6">
                 <h1 class="text-3xl font-black text-gray-900 tracking-tight">老闆專屬後台</h1>
-                <p class="text-sm text-gray-500 font-bold mt-1">現場頁：<a href="index.html" class="text-blue-700 underline">布品登記</a>、<a href="wash.html" class="text-blue-700 underline">洗滌登記</a>、<a href="wash-fold.html" class="text-blue-700 underline">折疊</a>。</p>
+                <p class="text-sm text-gray-500 font-bold mt-1">現場頁：<a href="index.html" class="text-blue-700 underline">布品登記</a>、<a href="wash.html" class="text-blue-700 underline">洗滌登記</a>、<a href="wash-fold.html" class="text-blue-700 underline">折疊</a>。改錯單：<a href="wash-admin.html" class="text-blue-700 underline">洗滌登記後台</a>。</p>
                 <div class="view-toggle">
                     <button id="btnViewInvMain" onclick="switchInvView('main')" class="toggle-btn active">📝 單據明細管理</button>
                     <button id="btnViewInvHistory" onclick="switchInvView('history')" class="toggle-btn flex items-center gap-1"><span>🕵️‍♂️</span> 阿姨盤點流水帳</button>
@@ -374,6 +374,7 @@
         <button id="tabInventory" onclick="switchMainTab('inventory')" class="excel-tab active-blue">👑 盤點明細後台</button>
         <button id="tabLogistics" onclick="switchMainTab('logistics')" class="excel-tab">📦 物流查帳後台</button>
         <button id="tabSpecial" onclick="switchMainTab('special')" class="excel-tab">🧺 特處</button>
+        <a href="wash-admin.html" class="excel-tab">🧺 洗滌登記後台</a>
         <!-- 財務已獨立至 finance-dashboard.html，不在盤點／物流入口顯示 -->
     </div>
 
@@ -430,6 +431,8 @@
             messagingSenderId: "363844184412",
             appId: "1:363844184412:web:66cdd6425d53bde75f3999"
         };
+
+        try { localStorage.setItem('baiqi_boss_admin_session', '1'); } catch (error) { console.warn(error); }
 
         const app = initializeApp(firebaseConfig);
         const db = initializeFirestore(app, {
