@@ -54,6 +54,7 @@
                 <button type="button" onclick="goHome()" class="bg-gray-800 text-white px-3 py-3 rounded-xl font-black text-lg shadow-md">⬅️</button>
                 <h1 id="currentBaseHotelTitle" class="text-3xl font-black text-blue-900 flex-1 text-center truncate px-1">飯店名稱</h1>
             </div>
+            <p id="washSlipNote" class="hidden mb-4 text-base font-bold text-amber-900 bg-amber-100 border border-amber-300 rounded-xl px-4 py-3"></p>
             <div class="bg-white p-4 rounded-xl shadow-sm mb-5 border border-gray-200">
                 <div class="relative w-full">
                     <select id="deptSelect" onchange="changeDept(this.value)" class="w-full text-center font-black text-2xl p-4 outline-none bg-blue-100 border-2 border-blue-300 rounded-xl text-blue-900 appearance-none shadow-sm"></select>
@@ -114,8 +115,8 @@
     </div>
 
     <script type="module">
-        import { WASH_ITEMS, washHotelList, collectWashItems, washItemAlreadyListed } from './wash-config.js?v=20270102-temp-item';
-        import { buildWashRecord } from './wash-flow.js?v=20270101-wash';
+        import { WASH_ITEMS, washHotelList, collectWashItems, washItemAlreadyListed } from './wash-config.js?v=20270102-one-slip';
+        import { latestWashSlip, planWashSave, prefillWashQty, washSlipId, washSlipShipped } from './wash-slip.js?v=20270102-one-slip';
         import { setupWashPad, washSignaturePath } from './wash-sign.js?v=20270101-wash';
         import { taipeiParts } from './special-time.js?v=20261027-inventory';
         import { FALLBACK_HOTELS } from './special-config.js?v=20261027-special';
@@ -143,6 +144,9 @@
         let currentHotelName = '';
         let qtyByItem = {};
         let extraItems = [];
+        let currentSlip = null;
+        let olderSlipCount = 0;
+        let todayRecords = [];
         let pad = null;
         let saving = false;
 
@@ -212,20 +216,68 @@
             });
         };
 
-        function goToHotel(baseName) {
+        async function loadTodayRecords() {
+            const date = taipeiParts().date;
+            if (useMock) {
+                todayRecords = readMock();
+                return;
+            }
+            if (!db || !fsApi) {
+                todayRecords = [];
+                return;
+            }
+            const snap = await fsApi.getDocs(fsApi.query(fsApi.collection(db, 'wash_records'), fsApi.where('washDate', '==', date)));
+            todayRecords = snap.docs.map(row => ({ id: row.id, ...row.data() }));
+        }
+        function showSlipNote() {
+            const note = document.getElementById('washSlipNote');
+            const btn = document.getElementById('submitWashBtn');
+            const parts = [];
+            if (currentSlip && washSlipShipped(currentSlip)) {
+                parts.push('這張單已經出貨並寫回布品登記。請到洗滌登記後台更正。');
+                btn.disabled = true;
+            } else {
+                btn.disabled = false;
+                if (currentSlip) parts.push('今天已登記，修改後重新簽名會覆蓋');
+            }
+            if (olderSlipCount) parts.push(`同一天還有 ${olderSlipCount} 張較早的單，沒有自動合併。請到洗滌登記後台查看。這裡顯示並修改最新的一張。`);
+            note.textContent = parts.join(' ');
+            note.classList.toggle('hidden', !parts.length);
+        }
+        async function loadCurrentSlip() {
+            qtyByItem = {};
+            extraItems = [];
+            currentSlip = null;
+            olderSlipCount = 0;
+            try {
+                await loadTodayRecords();
+                const found = latestWashSlip(todayRecords, taipeiParts().date, currentBaseHotel, currentDept);
+                currentSlip = found.latest;
+                olderSlipCount = found.olderCount;
+                if (currentSlip) {
+                    const filled = prefillWashQty(currentSlip);
+                    qtyByItem = filled.qtyByItem;
+                    extraItems = filled.extraItems;
+                }
+            } catch (error) {
+                console.warn(error);
+                showMessage('讀不到今天的洗滌單，請重新整理後再改。');
+            }
+            showSlipNote();
+            renderItems();
+        }
+        async function goToHotel(baseName) {
             const choice = hotelChoices.find(row => row.hotel === baseName);
             if (!choice) return;
             currentBaseHotel = baseName;
             currentDept = choice.departments.includes('房務') ? '房務' : choice.departments[0];
-            qtyByItem = {};
-            extraItems = [];
             document.getElementById('homeView').classList.add('hidden');
             document.getElementById('hotelView').classList.remove('hidden');
             document.getElementById('currentBaseHotelTitle').innerText = baseName;
             document.getElementById('deptSelect').innerHTML = choice.departments.map(dept =>
                 `<option value="${dept}" ${dept === currentDept ? 'selected' : ''}>📂 ${dept}</option>`).join('');
             updateHotelName();
-            renderItems();
+            await loadCurrentSlip();
         }
         window.goHome = function() {
             document.getElementById('homeView').classList.remove('hidden');
@@ -233,12 +285,10 @@
             document.getElementById('searchInput').value = '';
             renderHome();
         };
-        window.changeDept = function(dept) {
+        window.changeDept = async function(dept) {
             currentDept = dept;
-            qtyByItem = {};
-            extraItems = [];
             updateHotelName();
-            renderItems();
+            await loadCurrentSlip();
         };
         function updateHotelName() {
             currentHotelName = window.InventoryHotel
@@ -288,6 +338,7 @@
         });
 
         window.openWashSign = function() {
+            if (currentSlip && washSlipShipped(currentSlip)) return showMessage('這張單已經出貨並寫回布品登記。請到洗滌登記後台更正。');
             try { collectWashItems(qtyByItem); }
             catch (error) { return showMessage(error.message); }
             document.getElementById('signModal').classList.remove('hidden');
@@ -321,30 +372,50 @@
             btn.innerText = '送出中…';
             try {
                 const stamp = taipeiParts();
-                const id = useMock ? `mock-${Date.now()}` : fsApi.doc(fsApi.collection(db, 'wash_records')).id;
-                const signature = await storeSignature(pad.dataUrl(), id);
-                const record = buildWashRecord({
-                    id,
+                const signedAt = `${stamp.date}T${stamp.time}+08:00`;
+                await loadTodayRecords();
+                const found = latestWashSlip(todayRecords, stamp.date, currentBaseHotel, currentDept);
+                const targetId = found.latest?.id || washSlipId(stamp.date, currentBaseHotel, currentDept);
+                const signature = await storeSignature(pad.dataUrl(), targetId);
+                const draft = {
                     baseName: currentBaseHotel,
                     department: currentDept,
                     hotel: currentHotelName,
                     items,
                     washSignature: signature,
-                    washSignedAt: `${stamp.date}T${stamp.time}+08:00`,
+                    washSignedAt: signedAt,
                     washDate: stamp.date,
-                });
+                };
+                let saved;
                 if (useMock) {
                     const rows = readMock();
-                    rows.push(record);
-                    writeMock(rows);
+                    const again = latestWashSlip(rows, stamp.date, currentBaseHotel, currentDept);
+                    saved = planWashSave({ ...draft, existing: again.latest, id: again.latest?.id || targetId });
+                    const next = rows.filter(row => row.id !== saved.id);
+                    next.push(saved.record);
+                    writeMock(next);
                 } else {
                     if (!db) throw new Error('尚未連上資料庫');
-                    const { id: _id, ...fields } = record;
-                    await fsApi.setDoc(fsApi.doc(db, 'wash_records', id), fields);
+                    const slipRef = fsApi.doc(db, 'wash_records', targetId);
+                    const canonicalRef = fsApi.doc(db, 'wash_records', washSlipId(stamp.date, currentBaseHotel, currentDept));
+                    saved = await fsApi.runTransaction(db, async tx => {
+                        const slipSnap = await tx.get(slipRef);
+                        const canonicalSnap = targetId === canonicalRef.id ? slipSnap : await tx.get(canonicalRef);
+                        let existing = null;
+                        if (slipSnap.exists()) existing = { id: slipSnap.id, ...slipSnap.data() };
+                        if (canonicalSnap.exists()) {
+                            const canonical = { id: canonicalSnap.id, ...canonicalSnap.data() };
+                            if (!existing || String(canonical.washSignedAt || '') >= String(existing.washSignedAt || '')) existing = canonical;
+                        }
+                        const plan = planWashSave({ ...draft, existing, id: existing?.id || targetId });
+                        const { id: _id, ...fields } = plan.record;
+                        tx.set(fsApi.doc(db, 'wash_records', plan.id), fields);
+                        return plan;
+                    });
                 }
                 closeSign();
-                showToast('洗滌登記已送出，狀態：待折疊');
-                goHome();
+                showToast(saved.created ? '洗滌登記已送出，狀態：待折疊' : '今天的洗滌單已覆蓋');
+                await loadCurrentSlip();
             } catch (error) {
                 const text = String(error?.message || '');
                 showMessage(/permission|insufficient/i.test(text)

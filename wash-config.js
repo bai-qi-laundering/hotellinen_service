@@ -132,17 +132,12 @@ export function hotelDepartments(templateRows) {
 
 export function washHotelList(templateRows) {
     const { hotels, structure } = hotelDepartments(templateRows);
-    const excluded = [];
     const visible = [];
     for (const hotel of hotels) {
-        const kept = [];
-        for (const dept of structure[hotel] || []) {
-            if (isRestaurantDepartment(hotel, dept)) excluded.push({ hotel, department: dept });
-            else kept.push(dept);
-        }
-        if (kept.length) visible.push({ hotel, departments: kept });
+        const departments = structure[hotel] || [];
+        if (departments.length) visible.push({ hotel, departments });
     }
-    return { hotels: visible, excluded };
+    return { hotels: visible, excluded: [] };
 }
 
 export function parseWashQty(value) {
