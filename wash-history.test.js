@@ -35,3 +35,14 @@ test('wash history page has no edit controls', async () => {
     assert.equal(/onclick="[^"]*(edit|delete|openWashSign|confirmWash)/i.test(history), false);
     assert.equal(history.includes('簽名送出'), false);
 });
+
+test('wash page header keeps only the history button', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync(new URL('./wash.html', import.meta.url), 'utf8');
+    const header = html.slice(html.indexOf('id="homeView"'), html.indexOf('id="hotelGrid"'));
+    assert.match(header, /歷史紀錄/);
+    assert.equal(header.includes('href="wash-fold.html"'), false);
+    assert.equal(header.includes('href="index.html"'), false);
+    assert.equal(html.includes('href="wash-fold.html"'), false);
+    assert.equal(html.includes('href="index.html"'), false);
+});
