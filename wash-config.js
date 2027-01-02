@@ -152,10 +152,26 @@ export function parseWashQty(value) {
     return qty;
 }
 
+export function washItemAlreadyListed(name, extraItems = [], items = WASH_ITEMS) {
+    const item = String(name || '').trim();
+    if (!item) return false;
+    return items.includes(item) || extraItems.includes(item);
+}
+
 export function collectWashItems(qtyByItem, items = WASH_ITEMS) {
     const lines = [];
+    const seen = new Set();
     for (const item of items) {
+        seen.add(item);
         const qty = parseWashQty(qtyByItem?.[item]);
+        if (qty > 0) lines.push({ item, qty });
+    }
+    // 臨時新增的品項不在固定清單裡，這次登記有填數量就一起送出。
+    for (const [rawName, rawQty] of Object.entries(qtyByItem || {})) {
+        const item = String(rawName || '').trim();
+        if (!item || seen.has(item)) continue;
+        seen.add(item);
+        const qty = parseWashQty(rawQty);
         if (qty > 0) lines.push({ item, qty });
     }
     if (!lines.length) throw new Error('請至少填一項大於 0 的數量');

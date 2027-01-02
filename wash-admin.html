@@ -204,7 +204,7 @@
     </div>
 
     <script type="module">
-        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList, washItemFoldedQty, washItemRewashQty } from './wash-config.js?v=20270102-desk-skirt';
+        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList, washItemFoldedQty, washItemRewashQty } from './wash-config.js?v=20270102-temp-item';
         import {
             canOpenWashAdmin, filterWashRecords, inventoryIdsForPlan, planFoldedEdit, planPendingEdit,
             planResetOperator, planRestore, planUnfolder, planVoid,
@@ -500,7 +500,7 @@
             host.innerHTML = (items || []).map((line, index) => `
                 <div class="flex gap-2 items-center">
                     <select data-edit-item="${index}" class="flex-1 border border-gray-300 rounded-lg px-2 py-2 font-bold">
-                        ${WASH_ITEMS.map(item => `<option value="${esc(item)}" ${item === line.item ? 'selected' : ''}>${esc(item)}</option>`).join('')}
+                        ${(WASH_ITEMS.includes(line.item) ? WASH_ITEMS : [line.item, ...WASH_ITEMS]).map(item => `<option value="${esc(item)}" ${item === line.item ? 'selected' : ''}>${esc(item)}</option>`).join('')}
                     </select>
                     <input data-edit-qty="${index}" class="w-20 border border-gray-300 rounded-lg px-2 py-2 font-black text-center" inputmode="numeric" value="${esc(line.qty)}">
                     <button type="button" data-remove-item="${index}" class="px-3 py-2 bg-red-50 text-red-500 border border-red-200 rounded shadow-sm font-bold">刪除</button>

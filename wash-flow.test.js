@@ -132,6 +132,23 @@ test('fold columns stay oldest first and a date older than 2 days is red', () =>
     assert.equal(columns[1].overdue, false);
 });
 
+test('a temporary item can be ticked, signed, and returned to wash', () => {
+    const start = buildWashRecord({
+        id: 'wash-temp', baseName: '驛館', department: '房務', hotel: '驛館 房務',
+        items: [{ item: '方巾', qty: 4 }],
+        washSignature: 'wash-sig', washSignedAt: '2027-01-01T09:00:00+08:00', washDate: '2027-01-01',
+    });
+    const folded = applyOperatorFold(start, { items: ['方巾'], signature: 'op-sig', signedAt: '2027-01-01T10:00:00+08:00' });
+    assert.equal(folded.items[0].item, '方巾');
+    assert.equal(folded.items[0].foldedQty, 4);
+    assert.equal(folded.items[0].operatorSignature, 'op-sig');
+    const returned = returnWashItem(folded, { item: '方巾', qty: 1, reason: '髒污', at: '2027-01-01T11:00:00+08:00' });
+    assert.equal(returned.items[0].foldedQty, 3);
+    assert.equal(returned.items[0].rewashQty, 1);
+    const columns = foldBoardColumns([returned], '', '2027-01-01');
+    assert.deepEqual(columns[0].sections[0].rows.map(row => [row.item, row.kind, row.qty]), [['方巾', 'folded', 3], ['方巾', 'rewash', 1]]);
+});
+
 test('legacy fold signature is treated as 作業人 and new records keep both signatures', () => {
     const legacy = { foldSignature: 'old-sig' };
     const both = { foldOperatorSignature: 'op-sig', foldShipperSignature: 'ship-sig', foldSignature: 'op-sig' };

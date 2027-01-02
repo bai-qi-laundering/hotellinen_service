@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    WASH_ITEMS, collectWashItems, isRestaurantDepartment, washHotelList,
+    WASH_ITEMS, collectWashItems, isRestaurantDepartment, washHotelList, washItemAlreadyListed,
 } from './wash-config.js';
 
 test('wash item list stays in the requested order', () => {
@@ -58,4 +58,16 @@ test('submit keeps only qty > 0 and rejects an empty sheet', () => {
     ]);
     assert.throws(() => collectWashItems({ 羽毛被: '0' }), /至少填一項/);
     assert.throws(() => collectWashItems({ 羽毛被: '1.5' }), /正整數/);
+});
+
+test('a temporary item is submitted with the wash record and is not added to the fixed list', () => {
+    assert.equal(WASH_ITEMS.includes('方巾'), false);
+    assert.deepEqual(collectWashItems({ 羽毛被: '2', 方巾: '6' }), [
+        { item: '羽毛被', qty: 2 },
+        { item: '方巾', qty: 6 },
+    ]);
+    assert.equal(WASH_ITEMS.length, 22);
+    assert.equal(washItemAlreadyListed('床裙'), true);
+    assert.equal(washItemAlreadyListed('方巾', ['方巾']), true);
+    assert.equal(washItemAlreadyListed('方巾'), false);
 });
