@@ -30,7 +30,7 @@ test('restaurant departments reuse the existing dining names', () => {
     assert.equal(isRestaurantDepartment('麥當勞', '房務'), false);
 });
 
-test('home list keeps hotel order and drops restaurant-only hotels', () => {
+test('home list keeps every hotel and department, including restaurants', () => {
     const { hotels, excluded } = washHotelList([
         { baseName: '驛館', deptName: '房務' },
         { baseName: '驛館', deptName: '法餐' },
@@ -40,14 +40,16 @@ test('home list keeps hotel order and drops restaurant-only hotels', () => {
         { baseName: 'H2O', deptName: '西餐' },
         { baseName: '鼎王', deptName: '七賢' },
         { baseName: '鼎王', deptName: '無老鍋' },
+        { baseName: '承億', deptName: 'BARKAO' },
     ]);
     assert.deepEqual(hotels, [
-        { hotel: '驛館', departments: ['房務'] },
-        { hotel: 'H2O', departments: ['房務'] },
+        { hotel: '驛館', departments: ['房務', '法餐', '酒吧'] },
+        { hotel: '夏登', departments: ['餐廳'] },
+        { hotel: 'H2O', departments: ['房務', '西餐'] },
+        { hotel: '鼎王', departments: ['七賢', '無老鍋'] },
+        { hotel: '承億', departments: ['BARKAO'] },
     ]);
-    assert.deepEqual(excluded.map(row => `${row.hotel} ${row.department}`), [
-        '驛館 法餐', '驛館 酒吧', '夏登 餐廳', 'H2O 西餐', '鼎王 七賢', '鼎王 無老鍋',
-    ]);
+    assert.deepEqual(excluded, []);
 });
 
 test('submit keeps only qty > 0 and rejects an empty sheet', () => {
