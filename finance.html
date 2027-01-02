@@ -528,8 +528,8 @@ import { initializeFirestore, memoryLocalCache, collection, getDocs, getDocsFrom
 import { normalizeItemName, applyFinanceItemNames, legacyDatePrefixes, billingReceiptItems, financeItemSnapshot, orderStatementSnapshot, receiptItemRanks, splitDepartmentLabel } from './logistics-items.js?v=20261129-funo-kisen';
 import { renderStatementHtml, buildStatementWorkbook, statementFileBase, snapshotFromParts } from './statement-case.js?v=20261230-month-dedupe';
 import { sumCustomerReceivables, sumGroupFigures } from './firebase-signature/functions/lib/receivable.js?v=20261031-receivable';
-import { applyDatedPriceToSheetPrices, attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, parsePriceCell, sheetPricesFromRows, sheetRowFromEffectiveRule, unitPriceForRecord, resolveRecordPrice, upsertDatedSheetRows } from './firebase-signature/functions/lib/price-catalog.js?v=20270102-price-save';
-import { planPriceMigration, migrationSummaryZh, migrationCsv } from './firebase-signature/functions/lib/price-migration.js?v=20270102-price-save';
+import { applyDatedPriceToSheetPrices, attemptWithBackoff, catalogPrice, datedPrice, mergePriceCatalog, normalizePriceKey, normalizePriceName, parsePriceCell, sheetPricesFromRows, sheetRowFromEffectiveRule, unitPriceForRecord, resolveRecordPrice, upsertDatedSheetRows } from './firebase-signature/functions/lib/price-catalog.js?v=20270102-save-wins';
+import { planPriceMigration, migrationSummaryZh, migrationCsv } from './firebase-signature/functions/lib/price-migration.js?v=20270102-save-wins';
 import { createFirestoreRepository } from './statement-store.js?v=20261230-month-dedupe';
 import { sheetProfileFor, statementCustomerKey } from './firebase-signature/functions/lib/logistics-items.js?v=20261230-combine-email';
 import { membersOfStatementTarget, statementSelectionGroups } from './firebase-signature/functions/lib/statement-groups.js?v=20261230-combine-email';
@@ -934,8 +934,8 @@ function newPriceStart(record) {
 function queueEffectivePrice(record,hotel,price) {
     const start=newPriceStart(record);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new Error('此筆出貨日期無效，請先確認日期');
-    const key=`${hotel}_${record.item}`;
-    const rule={key,start,price:Number(price)};
+    const key=`${normalizePriceName(hotel)}_${normalizePriceName(record.item)}`;
+    const rule={key,start,price:Number(price),savedAt:new Date().toISOString()};
     pendingEffectivePrices.set(`${key}|${start}`,rule);
     effectivePriceRules = effectivePriceRules.filter(x=>!(x.key===key && x.start===start));
     effectivePriceRules.push(rule);
@@ -1294,7 +1294,7 @@ async function saveFinanceChanges() {
             const latest = await tx.get(EFFECTIVE_PRICE_REF);
             const rules = latest.exists() && Array.isArray(latest.data().rules) ? latest.data().rules : [];
             for (const rule of pendingRules) {
-                const index=rules.findIndex(x=>x.key===rule.key && x.start===rule.start);
+                const index=rules.findIndex(x=>normalizePriceKey(x.key)===normalizePriceKey(rule.key) && x.start===rule.start);
                 if(index<0) rules.push(rule); else rules[index]=rule;
             }
             tx.set(EFFECTIVE_PRICE_REF,{rules,updatedAt:new Date().toISOString()},{merge:true});

@@ -27,7 +27,7 @@ export const AMBIGUOUS_NAME_NOTES = [
 ];
 
 function clean(value) {
-    return String(value || '').normalize('NFKC').trim();
+    return String(value || '').normalize('NFKC').replace(/[\s\u3000]+/g, ' ').trim();
 }
 
 export function customerNameVariants(name) {

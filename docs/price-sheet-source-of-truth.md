@@ -60,7 +60,7 @@ node firebase-signature/functions/scripts/migrate-prices-to-sheet.mjs --apply
 ## 結帳順序
 
 1. 客衣部門的試算表「統一折扣」
-2. 有生效日、且生效日 ≤ 出貨日的最新一列。價格總表與 Firebase `finance_effective_prices` 一起比日期；同一天以價格總表為準。未標日期的舊列當作一直有效，直到出現較晚的生效日。
+2. 有生效日、且生效日 ≤ 出貨日的最新一列。價格總表與 Firebase `finance_effective_prices` 一起比日期；同一天以財務頁存檔為準。只有價格總表生效日比較晚、而且仍 ≤ 出貨日，才會蓋過那次存檔。未標日期的舊列當作一直有效，直到出現較晚的生效日。飯店、部門、品項比對前會去掉前後空白，並把全形／半形空白收成同一個。
 3. 價格總表未標日期的單價
 4. 過渡期：Firebase `custom_prices`
 5. 簽單上的手動改價、已存單價（沒有該日生效列時）
@@ -82,7 +82,7 @@ node firebase-signature/functions/scripts/migrate-prices-to-sheet.mjs --apply
 
 生效日用出貨日，不是按下儲存的當天。這樣月結時改 12 月的單價，12 月對帳單才會用新價格。該日之前的出貨維持舊價。
 
-價格總表寫入需要把更新後的 Apps Script 部署到現有網頁應用程式。還沒部署時，儲存仍會寫 Firebase；查價會採用比較新的生效日，所以已存進 Firebase 的新價格也能出帳。
+價格總表寫入需要把更新後的 Apps Script 部署到現有網頁應用程式。還沒部署時，儲存仍會寫 Firebase；同一天或更早的價格總表列不會蓋過這次存檔，所以已存進 Firebase 的新價格也能出帳。
 
 ## 名稱別名
 
