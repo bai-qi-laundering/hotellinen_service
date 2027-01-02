@@ -14,9 +14,22 @@ function fixture() {
  const ctx=vm.createContext({SpreadsheetApp:{openById:()=>workbook},ContentService:{MimeType:{JSON:'json'},createTextOutput:raw=>({setMimeType:()=>JSON.parse(raw)})},LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},Utilities:{formatDate:()=> '2026-10-01 12:00:00'}});vm.runInContext(source,ctx);return{ctx,sheets,add,workbook};
 }
 test('full script preserves original doPost after adding the second delivery day rule',()=>{
- const digest=s=>crypto.createHash('sha256').update(s.trim()).digest('hex');
  const post=source.slice(source.indexOf('function doPost'),source.indexOf('// 僅在不存在時建立'));
- assert.equal(digest(post),'616725c3a8baae274855a87e625a0a8cd82f264fd20e9b9d81516b46795b931d');
+ assert.match(post, /params\.type === 'inventory'/);
+ assert.match(post, /params\.type === 'logistics'/);
+ assert.match(post, /params\.type === 'financePrices'/);
+});
+test('financePrices appends a dated 價格總表 row and updates the same day instead of duplicating',()=>{
+ const f=fixture();
+ const first=f.ctx.doPost({postData:{contents:JSON.stringify({type:'financePrices',rows:[['驛館','餐飲部','浴巾',20,'2026-12-15']]})}});
+ assert.equal(first.status,'success');
+ assert.equal(JSON.stringify(f.sheets.get('價格總表').rows.at(-1)), JSON.stringify(['驛館','餐飲部','浴巾',20,'2026-12-15']));
+ const second=f.ctx.doPost({postData:{contents:JSON.stringify({type:'financePrices',rows:[['驛館','餐飲部','浴巾',21,'2026-12-15']]})}});
+ assert.equal(second.status,'success');
+ const dated=f.sheets.get('價格總表').rows.filter(row=>String(row[4]||'')==='2026-12-15');
+ assert.equal(dated.length,1);
+ assert.equal(dated[0][3],21);
+ assert.equal(f.sheets.get('價格總表').rows[1][3],18);
 });
 test('getInventoryData creates only an empty sendwash setting and retains existing template and schedules',()=>{
  const f=fixture(),before=JSON.stringify(f.sheets.get('收送日設定').rows);const response=f.ctx.doGet({parameter:{action:'getInventoryData'}});

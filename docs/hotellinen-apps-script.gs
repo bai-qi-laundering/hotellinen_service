@@ -206,6 +206,51 @@ function doPost(e) {
         } catch (e) {}
         return createJsonResponse({ status: "success" });
     }
+    if (params.type === 'financePrices') {
+        let priceSheet = ss.getSheetByName("價格總表");
+        if (!priceSheet) {
+            priceSheet = ss.insertSheet("價格總表");
+            priceSheet.appendRow(['飯店名稱', '部門分類', '品項名稱', '價格', '啟用日']);
+        }
+        if (String(priceSheet.getRange(1, 5).getValue() || '').trim() === '') {
+            priceSheet.getRange(1, 5).setValue('啟用日');
+        }
+        const rows = Array.isArray(params.rows) ? params.rows : [];
+        if (!rows.length) return createJsonResponse({ status: "error", message: "沒有要寫入的價格" });
+        const data = priceSheet.getDataRange().getValues();
+        let written = 0;
+        rows.forEach(function(row) {
+            const hotel = String(row && row[0] != null ? row[0] : '').trim();
+            const dept = String(row && row[1] != null ? row[1] : '').trim();
+            const item = String(row && row[2] != null ? row[2] : '').trim();
+            const price = row && row[3];
+            const start = formatDateString(row && row[4]);
+            if (!hotel || !item || price === '' || price === null || price === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+                throw new Error('價格列不完整，未寫入價格總表');
+            }
+            let found = -1;
+            for (let i = data.length - 1; i >= 1; i--) {
+                if (String(data[i][0] || '').trim() === hotel
+                    && String(data[i][1] || '').trim() === dept
+                    && String(data[i][2] || '').trim() === item
+                    && formatDateString(data[i][4]) === start) {
+                    found = i + 1;
+                    break;
+                }
+            }
+            if (found > 0) {
+                priceSheet.getRange(found, 4).setValue(price);
+                priceSheet.getRange(found, 5).setValue(start);
+                data[found - 1][3] = price;
+                data[found - 1][4] = start;
+            } else {
+                priceSheet.appendRow([hotel, dept, item, price, start]);
+                data.push([hotel, dept, item, price, start]);
+            }
+            written += 1;
+        });
+        return createJsonResponse({ status: "success", written: written });
+    }
     return createJsonResponse({ status: "error", message: "未知的請求 Type" });
   } catch (error) { return createJsonResponse({ status: "error", message: error.toString() });
   } finally { lock.releaseLock(); }
