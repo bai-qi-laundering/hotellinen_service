@@ -8,9 +8,10 @@ test('wash item list stays in the requested order', () => {
     assert.deepEqual(WASH_ITEMS, [
         '羽毛被', '枕頭', '床墊', '棉被', '毛毯', '坐墊', '抱枕套', '涼被',
         '嬰兒被', '嬰兒床裙', '嬰兒床包', '嬰兒頭圍', '嬰兒床圍', '嬰兒枕套',
-        '門簾', '浴簾', '口布', '窗簾', '沙發套', '床尾巾', '床裙',
+        '門簾', '浴簾', '口布', '窗簾', '沙發套', '床尾巾', '床裙', '桌裙',
     ]);
-    assert.equal(WASH_ITEMS.length, 21);
+    assert.equal(WASH_ITEMS.length, 22);
+    assert.equal(WASH_ITEMS.at(-1), '桌裙');
 });
 
 test('restaurant departments reuse the existing dining names', () => {
@@ -50,9 +51,10 @@ test('home list keeps hotel order and drops restaurant-only hotels', () => {
 });
 
 test('submit keeps only qty > 0 and rejects an empty sheet', () => {
-    assert.deepEqual(collectWashItems({ 羽毛被: '2', 枕頭: '', 床墊: '0', 毛毯: 3 }), [
+    assert.deepEqual(collectWashItems({ 羽毛被: '2', 枕頭: '', 床墊: '0', 毛毯: 3, 桌裙: '4' }), [
         { item: '羽毛被', qty: 2 },
         { item: '毛毯', qty: 3 },
+        { item: '桌裙', qty: 4 },
     ]);
     assert.throws(() => collectWashItems({ 羽毛被: '0' }), /至少填一項/);
     assert.throws(() => collectWashItems({ 羽毛被: '1.5' }), /正整數/);

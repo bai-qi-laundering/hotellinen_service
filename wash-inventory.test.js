@@ -27,6 +27,20 @@ test('write-back uses the wash hotel and fold date, same doc id as 布品登記'
     assert.equal(writes[1].item, '枕頭');
 });
 
+test('桌裙 write-back uses the same 布品登記 doc id as the other wash items', () => {
+    const writes = buildWashInventoryWrites({
+        ...wash,
+        items: [{ item: '桌裙', qty: 5 }],
+    }, {
+        date: '2027-01-01', signature: 'fold-sig', timestamp: '2027-01-01T16:00:00+08:00',
+    });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].id, inventoryDocId('2027-01-01', '驛館 房務', '桌裙'));
+    assert.equal(writes[0].item, '桌裙');
+    assert.equal(writes[0].count, '5');
+    assert.deepEqual(writes[0].washSourceIds, ['wash-1']);
+});
+
 test('existing 現場數量 is added, not overwritten, and 複點數量 stays', () => {
     const incoming = buildWashInventoryWrites(wash, {
         date: '2027-01-01', signature: 'fold-sig', timestamp: 't2',

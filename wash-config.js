@@ -22,6 +22,7 @@ export const WASH_ITEMS = [
     '沙發套',
     '床尾巾',
     '床裙',
+    '桌裙',
 ];
 
 export const WASH_STATUS_PENDING = '待折疊';
