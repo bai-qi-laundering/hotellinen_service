@@ -296,7 +296,7 @@ body { background: white; padding: 0; margin: 0; }
             <div class="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div class="flex flex-col gap-1 min-w-0">
                 <h3 class="font-black text-gray-800 text-xl flex items-center gap-2">💰 內部核對與對帳單產出</h3>
-                <span class="text-xs text-blue-600 font-bold">💡 直接修改某日單價，該日及往後沿用新價格，直到下次調價；以前的單價不變。修改後請按「批次儲存」，再重新「產生客戶對帳單」，送件中心的 Excel／PDF 才會更新。產單時會確認最新實收數量與品項名稱。批次儲存會把新價格依該筆出貨日寫入價格總表，並同步 Firebase 生效價格。</span>
+                <span class="text-xs text-blue-600 font-bold">💡 直接修改某日單價，該筆出貨日及往後沿用新價格，直到下次調價；以前的單價不變。生效日是該列出貨日期，不是按下儲存的當天，也不能另選日期。修改後請按「批次儲存」，再重新「產生客戶對帳單」，送件中心的 Excel／PDF 才會更新。產單時會確認最新實收數量與品項名稱。價格總表若這次沒寫入，只要 Firebase 已存檔，出帳仍會用新價格。</span>
             </div>
             <div class="flex flex-wrap gap-3 xl:justify-end">
                 <button onclick="loadFinanceData()" id="loadBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow transition-colors disabled:opacity-50">
@@ -1329,7 +1329,7 @@ async function saveFinanceChanges() {
 
         invalidateStatementSnapshot();
         showToast(sheetWriteError
-            ? `✅ 修改已儲存，該日出貨起會用新價格。價格總表這次沒寫入（${sheetWriteError}），請再按一次批次儲存。`
+            ? `✅ 修改已儲存，該筆出貨日起會用新價格。價格總表這次沒寫入（${sheetWriteError}），不影響這次出帳。`
             : "✅ 修改已儲存。請重新產生對帳單，送件中心的 Excel／PDF 才會更新。");
         return true;
     } catch (err) {

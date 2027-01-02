@@ -409,10 +409,42 @@ test('finance save writes dated sheet rows, clears the price cache, and generati
     const html = fs.readFileSync(new URL('./finance.html', import.meta.url), 'utf8');
     const save = html.slice(html.indexOf('async function saveFinanceChanges()'), html.indexOf('function applySavedPricesLocally'));
     assert.match(save, /writeFinancePricesToSheet\(pendingRules\)/);
+    assert.match(save, /catch \(err\) \{ sheetWriteError = err\.message \|\| String\(err\); \}/);
     assert.match(save, /financeMasterFetchedAt = 0/);
     assert.match(save, /syncMasterDataFromSheet\(true\)/);
     assert.match(save, /ensureEffectivePrices\(true\)/);
+    assert.match(html, /function newPriceStart\(record\) \{\s*return record\.date;/);
     assert.match(html, /ensureEffectivePrices\(requireServer\)/);
     assert.match(html, /syncMasterDataFromSheet\(requireServer\)/);
     assert.match(html, /type: 'financePrices'/);
+});
+
+test('Pages-only billing uses a dated Firebase save even when the undated sheet row was not updated', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格', '啟用日'],
+        ['頭等艙', '房務', '床單', 10, ''],
+    ]);
+    const rules = [{ key: '頭等艙 房務_床單', start: '2026-12-15', price: 12 }];
+    const catalog = { sheetPrices, rules, customPrices: {} };
+    assert.equal(unitPriceForRecord(
+        { hotel: '頭等艙 房務', item: '床單', date: '2026-12-14', savedPrice: 10 }, catalog, 0,
+    ), 10);
+    assert.equal(unitPriceForRecord(
+        { hotel: '頭等艙 房務', item: '床單', date: '2026-12-15', savedPrice: 10 }, catalog, 0,
+    ), 12);
+    const engine = createInvoiceEngine({
+        logisticsMasterItems: [{ hotel: '頭等艙 房務', item: '床單' }],
+        pricingRules: { holidays: [], rebates: [], managementFees: [] },
+        effectivePriceRules: rules,
+        sheetPrices,
+        customPrices: {},
+        sheetClients: { 頭等艙: { name: '頭等艙' } },
+        rawLogisticsData: [
+            { docId: 'a', receiptOrder: 0, date: '2026-12-14', parentCompany: '頭等艙', hotel: '頭等艙 房務', item: '床單', qty: 2, savedPrice: 10 },
+            { docId: 'b', receiptOrder: 0, date: '2026-12-16', parentCompany: '頭等艙', hotel: '頭等艙 房務', item: '床單', qty: 3, savedPrice: 10 },
+        ],
+    });
+    const result = engine.build('頭等艙', '2026-12-01', '2026-12-31');
+    assert.deepEqual(result.departments[0].records.map(record => record.price), [10, 12]);
+    assert.equal(result.totals.grandTotal, 56);
 });
