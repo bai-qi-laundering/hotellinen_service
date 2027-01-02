@@ -101,6 +101,16 @@ test('an item missing from the department template is still written', () => {
     assert.equal(writes[0].id, '2027-01-01_驛館 房務_棉被');
 });
 
+test('a temporary wash item writes back to 布品登記 like the fixed items', () => {
+    const writes = buildWashInventoryWrites({
+        ...wash,
+        items: [{ item: '方巾', qty: 6 }],
+    }, { date: '2027-01-01', signature: 'sig', timestamp: 't' });
+    assert.equal(writes[0].item, '方巾');
+    assert.equal(writes[0].count, '6');
+    assert.equal(writes[0].id, inventoryDocId('2027-01-01', '驛館 房務', '方巾'));
+});
+
 test('fold still requires a signature', () => {
     assert.throws(() => applyFoldWriteback({
         wash, foldSignedAt: 't', foldDate: '2027-01-01',
