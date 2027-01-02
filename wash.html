@@ -115,7 +115,7 @@
     </div>
 
     <script type="module">
-        import { WASH_ITEMS, washHotelList, collectWashItems, washItemAlreadyListed } from './wash-config.js?v=20270102-one-slip';
+        import { WASH_ITEMS, washHotelList, collectWashItems, washItemAlreadyListed } from './wash-config.js?v=20270102-hide-special';
         import { latestWashSlip, planWashSave, prefillWashQty, washSlipId, washSlipShipped } from './wash-slip.js?v=20270102-one-slip';
         import { setupWashPad, washSignaturePath } from './wash-sign.js?v=20270101-wash';
         import { taipeiParts } from './special-time.js?v=20261027-inventory';
@@ -167,6 +167,7 @@
                 rows.push({ baseName: hotel, deptName: '房務', hotel: `${hotel} 房務`, item: '床單' });
                 rows.push({ baseName: hotel, deptName: '特處', hotel: `${hotel} 特處`, item: '特處床單' });
             }
+            rows.push({ baseName: 'H2O', deptName: '回洗', hotel: 'H2O 回洗', item: '床單' });
             rows.push({ baseName: 'H2O', deptName: '西餐', hotel: 'H2O 西餐', item: '口布' });
             rows.push({ baseName: 'H2O', deptName: '中餐', hotel: 'H2O 中餐', item: '口布' });
             rows.push({ baseName: '日航', deptName: '餐廳', hotel: '日航 餐廳', item: '口布' });

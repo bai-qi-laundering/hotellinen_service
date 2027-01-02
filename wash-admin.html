@@ -204,7 +204,7 @@
     </div>
 
     <script type="module">
-        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList, washItemFoldedQty, washItemRewashQty } from './wash-config.js?v=20270102-one-slip';
+        import { WASH_ITEMS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED, washHotelList, washItemFoldedQty, washItemRewashQty } from './wash-config.js?v=20270102-hide-special';
         import {
             canOpenWashAdmin, filterWashRecords, inventoryIdsForPlan, planFoldedEdit, planPendingEdit,
             planResetOperator, planRestore, planUnfolder, planVoid,
@@ -535,7 +535,11 @@
             if (record.baseName && !names.includes(record.baseName)) names.unshift(record.baseName);
             hotelSel.innerHTML = names.map(name => `<option value="${esc(name)}" ${name === record.baseName ? 'selected' : ''}>${esc(name)}</option>`).join('');
             window.editHotelChanged();
-            document.getElementById('editDept').value = record.department;
+            const deptSel = document.getElementById('editDept');
+            if (record.department && ![...deptSel.options].some(option => option.value === record.department)) {
+                deptSel.insertAdjacentHTML('afterbegin', `<option value="${esc(record.department)}">${esc(record.department)}</option>`);
+            }
+            deptSel.value = record.department;
             renderEditItems(record.items || []);
             document.getElementById('editModal').classList.remove('hidden');
         }
