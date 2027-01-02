@@ -447,6 +447,28 @@
                 link.textContent = `填寫送洗對點單｜${dept}`;
                 container.append(link);
             });
+            // 併進母飯店的單位（巨蛋一般＝巨蛋的一般處理）：試算表對點設定寫在單位名下，這裡也要有入口。
+            // 承億、日航另有自己的入口。
+            if (currentHotel !== '日航') {
+                const seenUnits = new Set();
+                const unitRows = sendwashSettings.filter(r => r.hotel !== currentHotel && FlowerReceipts.statementParent(r.hotel) === currentHotel);
+                unitRows.forEach(r => {
+                    const key = JSON.stringify([r.hotel, r.department]);
+                    if (seenUnits.has(key)) return;
+                    seenUnits.add(key);
+                    const link = document.createElement('a');
+                    const url = new URL('sendwash.html', location.href);
+                    url.searchParams.set('hotel', r.hotel);
+                    url.searchParams.set('department', r.department);
+                    if (currentDate) url.searchParams.set('date', currentDate);
+                    link.href = url.href;
+                    link.className = 'block w-full my-3 p-4 bg-white border-2 border-blue-200 text-blue-700 rounded-xl font-bold text-lg text-center';
+                    // 像「休閒中心 特處」一樣寫出單位名稱；同一單位有多個部門時再加部門。
+                    const several = new Set(unitRows.filter(x => x.hotel === r.hotel).map(x => x.department)).size > 1;
+                    link.textContent = `填寫送洗對點單｜${r.hotel}${several ? ' ' + r.department : ''}`;
+                    container.append(link);
+                });
+            }
             // 分館自己的特處（花季Ａ館｜特處）不能併進母飯店的特處：另開一個入口，寫進分館。
             // 日航休閒中心的特處上面已有自己的入口。
             {
