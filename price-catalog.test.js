@@ -149,14 +149,15 @@ test('dated sheet contracts override saved prices on the first day, not before',
  assert.equal(price('2027-01-01'),10);
  assert.equal(price('2025-12-31'),6);
 });
-test('dated sheet rows win same-day ties, and a later Firebase save wins after its start', () => {
+test('a finance save wins a same-day tie, and a strictly later sheet row still wins', () => {
  const catalog={sheetPrices:sheetPricesFromRows(contractRows),rules:[{key:'A飯店 房務_浴巾',start:'2026-10-01',price:7.5}]};
  const get = date => catalogPrice({...catalog,hotel:'A飯店 房務',item:'浴巾',date}).price;
  assert.equal(get('2026-09-30'),8);
  assert.equal(get('2026-10-31'),7.5);
  assert.equal(get('2026-11-01'),9);
- catalog.rules.push({key:'A飯店 房務_浴巾',start:'2026-11-01',price:9.5});
- assert.equal(get('2026-11-01'),9);
+ catalog.rules.push({key:'A飯店 房務_浴巾',start:'2026-11-01',price:9.5,savedAt:'2027-01-02T03:26:29.772Z'});
+ assert.equal(get('2026-11-01'),9.5);
+ assert.equal(get('2026-12-31'),9.5);
  assert.equal(get('2027-01-01'),10);
 });
 
@@ -414,6 +415,8 @@ test('finance save writes dated sheet rows, clears the price cache, and generati
     assert.match(save, /syncMasterDataFromSheet\(true\)/);
     assert.match(save, /ensureEffectivePrices\(true\)/);
     assert.match(html, /function newPriceStart\(record\) \{\s*return record\.date;/);
+    assert.match(html, /savedAt:new Date\(\)\.toISOString\(\)/);
+    assert.match(html, /normalizePriceName\(record\.item\)/);
     assert.match(html, /ensureEffectivePrices\(requireServer\)/);
     assert.match(html, /syncMasterDataFromSheet\(requireServer\)/);
     assert.match(html, /type: 'financePrices'/);
@@ -447,4 +450,73 @@ test('Pages-only billing uses a dated Firebase save even when the undated sheet 
     const result = engine.build('頭等艙', '2026-12-01', '2026-12-31');
     assert.deepEqual(result.departments[0].records.map(record => record.price), [10, 12]);
     assert.equal(result.totals.grandTotal, 56);
+});
+
+test('same-date sheet row loses to the finance save, including the H2O 第一次清洗被套 case', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格', '啟用日'],
+        ['H2O', '房務', '第一次清洗被套', 8.8, '2026-12-09'],
+    ]);
+    const rules = [{ key: 'H2O 房務_第一次清洗被套', start: '2026-12-09', price: 34 }];
+    const catalog = { sheetPrices, rules, customPrices: {} };
+    assert.equal(catalogPrice({ hotel: 'H2O 房務', item: '第一次清洗被套', date: '2026-12-09', ...catalog }).price, 34);
+    assert.equal(unitPriceForRecord(
+        { hotel: 'H2O 房務', item: '第一次清洗被套', date: '2026-12-09', savedPrice: 8.8 }, catalog, 0,
+    ), 34);
+    const laterSheet = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格', '啟用日'],
+        ['H2O', '房務', '第一次清洗被套', 8.8, '2026-12-09'],
+        ['H2O', '房務', '第一次清洗被套', 40, '2026-12-20'],
+    ]);
+    assert.equal(catalogPrice({
+        hotel: 'H2O 房務', item: '第一次清洗被套', date: '2026-12-19',
+        sheetPrices: laterSheet, rules, customPrices: {},
+    }).price, 34);
+    assert.equal(catalogPrice({
+        hotel: 'H2O 房務', item: '第一次清洗被套', date: '2026-12-20',
+        sheetPrices: laterSheet, rules, customPrices: {},
+    }).price, 40);
+});
+
+test('trailing and full-width spaces in hotel, department, and item still match', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格', '啟用日'],
+        ['H2O ', '房務', '第一次清洗被套 ', 8.8, '2026-12-09'],
+        ['H2O', '房務', '第一次清洗被套\u3000', 34, ''],
+    ]);
+    assert.equal(sheetPrices['H2O 房務_第一次清洗被套'].baseline, 34);
+    assert.equal(catalogPrice({
+        hotel: 'H2O  房務', item: '第一次清洗被套 ', date: '2026-12-08',
+        sheetPrices, rules: [], customPrices: {},
+    }).price, 34);
+    const rules = [{ key: 'H2O 房務_第一次清洗被套 ', start: '2026-12-09', price: 34, savedAt: '2027-01-02T03:26:29.772Z' }];
+    assert.equal(catalogPrice({
+        hotel: 'H2O\u3000房務', item: '第一次清洗被套', date: '2026-12-09',
+        sheetPrices, rules, customPrices: {},
+    }).price, 34);
+    assert.equal(datedPrice(rules, 'H2O 房務', '第一次清洗被套 ', '2026-12-09'), 34);
+});
+
+test('functions statement engine uses the same save-wins lookup as the finance page', () => {
+    const sheetPrices = sheetPricesFromRows([
+        ['飯店名稱', '部門分類', '品項名稱', '價格', '啟用日'],
+        ['H2O', '房務', '第一次清洗被套', 8.8, '2026-12-09'],
+        ['H2O', '房務', '第一次清洗被套 ', 34, ''],
+    ]);
+    const rules = [{ key: 'H2O 房務_第一次清洗被套', start: '2026-12-09', price: 34 }];
+    const engine = createInvoiceEngine({
+        logisticsMasterItems: [{ hotel: 'H2O 房務', item: '第一次清洗被套' }],
+        pricingRules: { holidays: [], rebates: [], managementFees: [] },
+        effectivePriceRules: rules,
+        sheetPrices,
+        customPrices: {},
+        sheetClients: { H2O: { name: 'H2O' } },
+        rawLogisticsData: [
+            { docId: 'a', receiptOrder: 0, date: '2026-12-08', parentCompany: 'H2O', hotel: 'H2O 房務', item: '第一次清洗被套', qty: 1, savedPrice: 8.8 },
+            { docId: 'b', receiptOrder: 0, date: '2026-12-09', parentCompany: 'H2O', hotel: 'H2O 房務', item: '第一次清洗被套 ', qty: 2, savedPrice: 8.8 },
+        ],
+    });
+    const result = engine.build('H2O', '2026-12-01', '2026-12-31');
+    assert.deepEqual(result.departments[0].records.map(record => record.price), [8.8, 34]);
+    assert.equal(result.totals.grandTotal, 76.8);
 });

@@ -1,8 +1,10 @@
 // Shared price lookup for the finance page, statements, and the signature function.
 // A blank cell or a failed read is "unknown", never $0. An explicit 0 stays 0.
-// Dated rows win by latest start <= usage date. Sheet wins a same-day tie.
-// Undated sheet prices apply before that first dated start. Firebase
-// finance_effective_prices and custom_prices remain a transition fallback.
+// Dated rows win by latest start <= usage date. On the same start date, a
+// finance save wins over a sheet row. Only a sheet row with a strictly later
+// start date overrides that save. Undated sheet prices apply before the first
+// dated start. Firebase finance_effective_prices and custom_prices remain a
+// transition fallback.
 import './flower-branch.js';
 import { customerNameVariants, itemNameVariants } from './price-aliases.js';
 
@@ -24,6 +26,10 @@ export function parsePriceCell(value) {
     return Number.isFinite(price) ? price : null;
 }
 
+export function normalizePriceName(value) {
+    return String(value || '').normalize('NFKC').replace(/[\s\u3000]+/g, ' ').trim();
+}
+
 export function normalizePriceDate(value) {
     const text = String(value ?? '').trim();
     const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(text);
@@ -38,9 +44,9 @@ export function sheetPricesFromRows(rows) {
     const prices = {};
     (rows || []).forEach((row, index) => {
         if (index === 0 || !Array.isArray(row)) return;
-        const hotel = String(row[0] ?? '').trim();
-        const dept = String(row[1] ?? '').trim();
-        const item = String(row[2] ?? '').trim();
+        const hotel = normalizePriceName(row[0]);
+        const dept = normalizePriceName(row[1]);
+        const item = normalizePriceName(row[2]);
         const price = parsePriceCell(row[3]);
         if (!hotel || !item || price === null) return;
         const combined = dept && dept !== hotel ? `${hotel} ${dept}` : hotel;
@@ -68,9 +74,9 @@ export function sheetPricesFromRows(rows) {
 
 export function datedPrice(rules, hotel, item, date) {
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
-    const key = `${hotel}_${item}`;
+    const key = normalizePriceKey(`${hotel}_${item}`);
     const matches = (rules || [])
-        .filter(rule => rule && rule.key === key && String(rule.start || '') <= date)
+        .filter(rule => rule && normalizePriceKey(rule.key) === key && String(rule.start || '') <= date)
         .sort((a, b) => String(b.start).localeCompare(String(a.start)));
     for (const rule of matches) {
         const price = parsePriceCell(rule.price);
@@ -80,17 +86,41 @@ export function datedPrice(rules, hotel, item, date) {
 }
 
 function lookup(map, key) {
-    if (!map || !Object.prototype.hasOwnProperty.call(map, key)) return null;
-    const value = map[key];
-    return parsePriceCell(value && typeof value === 'object' ? value.baseline : value);
+    if (!map) return null;
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+        const value = map[key];
+        return parsePriceCell(value && typeof value === 'object' ? value.baseline : value);
+    }
+    const want = normalizePriceKey(key);
+    for (const [existing, value] of Object.entries(map)) {
+        if (normalizePriceKey(existing) !== want) continue;
+        return parsePriceCell(value && typeof value === 'object' ? value.baseline : value);
+    }
+    return null;
+}
+
+function sheetEntry(map, key) {
+    if (!map) return undefined;
+    if (Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+    const want = normalizePriceKey(key);
+    for (const [existing, value] of Object.entries(map)) {
+        if (normalizePriceKey(existing) === want) return value;
+    }
+    return undefined;
+}
+
+export function normalizePriceKey(key) {
+    const parsed = splitPriceKey(key);
+    if (!parsed) return normalizePriceName(key);
+    return `${parsed.hotelLabel}_${parsed.item}`;
 }
 
 function guestLaundryLabels(hotel, deptName = '') {
-    const name = String(hotel || '').trim();
-    const dept = String(deptName || '').trim();
+    const name = normalizePriceName(hotel);
+    const dept = normalizePriceName(deptName);
     const labels = [];
     const add = label => {
-        const text = String(label || '').trim();
+        const text = normalizePriceName(label);
         if (text && !labels.includes(text)) labels.push(text);
     };
     if (dept.includes('客衣')) add(name.endsWith('客衣') ? name : `${name} ${dept}`.trim());
@@ -123,18 +153,19 @@ export function guestLaundryUniformPrice(record, sheetPrices) {
     if (!sheetPrices) return null;
     for (const label of guestLaundryLabels(hotel, dept)) {
         const key = `${label}_統一折扣`;
-        if (!Object.prototype.hasOwnProperty.call(sheetPrices, key)) continue;
-        const price = sheetPriceForDate(sheetPrices[key], date);
+        const entry = sheetEntry(sheetPrices, key);
+        if (entry === undefined) continue;
+        const price = sheetPriceForDate(entry, date);
         if (price !== null) return price;
     }
     return null;
 }
 
 function priceHotels(hotel) {
-    const name = String(hotel || '').trim();
+    const name = normalizePriceName(hotel);
     const labels = [];
     const add = value => {
-        const text = String(value || '').trim();
+        const text = normalizePriceName(value);
         if (text && !labels.includes(text)) labels.push(text);
     };
     add(name);
@@ -164,7 +195,7 @@ function sheetDatedMatch(sheetPrices, hotel, item, date) {
         const hits = [];
         for (const label of labels) {
             for (const itemName of itemNames) {
-                const sheet = sheetPrices[`${label}_${itemName}`];
+                const sheet = sheetEntry(sheetPrices, `${label}_${itemName}`);
                 const history = sheet && typeof sheet === 'object' && Array.isArray(sheet.history) ? sheet.history : [];
                 const match = history
                     .filter(rule => normalizePriceDate(rule?.start) && rule.start <= date && parsePriceCell(rule.price) !== null)
@@ -215,11 +246,11 @@ function firebaseDatedMatch(rules, hotel, item, date) {
         const hits = [];
         for (const label of labels) {
             for (const itemName of itemNames) {
-                const key = `${label}_${itemName}`;
+                const key = normalizePriceKey(`${label}_${itemName}`);
                 const match = (rules || [])
-                    .filter(rule => rule?.key === key && normalizePriceDate(rule.start) && rule.start <= date && parsePriceCell(rule.price) !== null)
-                    .sort((a, b) => String(b.start).localeCompare(String(a.start)))[0];
-                if (match) hits.push({ price: parsePriceCell(match.price), start: match.start });
+                    .filter(rule => normalizePriceKey(rule?.key) === key && normalizePriceDate(rule.start) && rule.start <= date && parsePriceCell(rule.price) !== null)
+                    .sort((a, b) => String(b.start).localeCompare(String(a.start)) || String(b.savedAt || b.updatedAt || '').localeCompare(String(a.savedAt || a.updatedAt || '')))[0];
+                if (match) hits.push({ price: parsePriceCell(match.price), start: match.start, savedAt: match.savedAt || match.updatedAt || '' });
             }
         }
         return hits;
@@ -234,8 +265,9 @@ function firebaseDatedMatch(rules, hotel, item, date) {
     return pick(collect(items.slice(0, 1))) || pick(collect(items.slice(1)));
 }
 
-// Latest dated row whose start <= usage date. Same-day ties keep the sheet price.
-// A newer Firebase save still applies when the sheet only has an older date or no date.
+// Latest dated row whose start <= usage date. Same-day ties go to the finance
+// save, because sheet rows have no savedAt. A sheet row wins only when its
+// start date is strictly later than the save and still <= the usage date.
 function datedCatalogMatch(sheetPrices, rules, hotel, item, date, firebaseFallback) {
     const sheetDated = sheetDatedMatch(sheetPrices, hotel, item, date);
     if (sheetDated?.ambiguous) return { ambiguous: true };
@@ -244,10 +276,10 @@ function datedCatalogMatch(sheetPrices, rules, hotel, item, date, firebaseFallba
         : null;
     if (firebaseDated?.ambiguous) return { ambiguous: true };
     if (sheetDated && firebaseDated) {
-        if (String(firebaseDated.start) > String(sheetDated.start)) {
-            return { price: firebaseDated.price, start: firebaseDated.start, source: 'effective' };
+        if (String(sheetDated.start) > String(firebaseDated.start)) {
+            return { price: sheetDated.price, start: sheetDated.start, source: 'sheet-effective' };
         }
-        return { price: sheetDated.price, start: sheetDated.start, source: 'sheet-effective' };
+        return { price: firebaseDated.price, start: firebaseDated.start, source: 'effective' };
     }
     if (sheetDated) return { price: sheetDated.price, start: sheetDated.start, source: 'sheet-effective' };
     if (firebaseDated) return { price: firebaseDated.price, start: firebaseDated.start, source: 'effective' };
@@ -255,11 +287,11 @@ function datedCatalogMatch(sheetPrices, rules, hotel, item, date, firebaseFallba
 }
 
 export function splitPriceKey(key) {
-    const text = String(key || '').trim();
+    const text = normalizePriceName(key);
     const cut = text.lastIndexOf('_');
     if (cut <= 0 || cut === text.length - 1) return null;
-    const hotelLabel = text.slice(0, cut).trim();
-    const item = text.slice(cut + 1).trim();
+    const hotelLabel = normalizePriceName(text.slice(0, cut));
+    const item = normalizePriceName(text.slice(cut + 1));
     if (!hotelLabel || !item) return null;
     const space = hotelLabel.indexOf(' ');
     if (space < 0) return { hotel: hotelLabel, dept: '', item, hotelLabel };
@@ -292,20 +324,23 @@ export function upsertDatedSheetRows(rows, updates) {
     for (const update of updates || []) {
         const row = Array.isArray(update) ? update : sheetRowFromEffectiveRule(update);
         if (!row) continue;
-        const hotel = String(row[0] ?? '').trim();
-        const dept = String(row[1] ?? '').trim();
-        const item = String(row[2] ?? '').trim();
+        const hotel = normalizePriceName(row[0]);
+        const dept = normalizePriceName(row[1]);
+        const item = normalizePriceName(row[2]);
         const price = parsePriceCell(row[3]);
         const start = normalizePriceDate(row[4]);
         if (!hotel || !item || price === null || !start) continue;
         const index = next.findIndex((existing, rowIndex) => {
             if (rowIndex === 0 || !Array.isArray(existing)) return false;
-            return String(existing[0] ?? '').trim() === hotel
-                && String(existing[1] ?? '').trim() === dept
-                && String(existing[2] ?? '').trim() === item
+            return normalizePriceName(existing[0]) === hotel
+                && normalizePriceName(existing[1]) === dept
+                && normalizePriceName(existing[2]) === item
                 && sheetRowDate(existing) === start;
         });
         if (index >= 0) {
+            next[index][0] = hotel;
+            next[index][1] = dept;
+            next[index][2] = item;
             next[index][3] = price;
             next[index][4] = start;
         } else next.push([hotel, dept, item, price, start]);
@@ -315,15 +350,18 @@ export function upsertDatedSheetRows(rows, updates) {
 
 export function applyDatedPriceToSheetPrices(sheetPrices, rule) {
     const next = { ...(sheetPrices || {}) };
-    const key = String(rule?.key || '').trim();
+    const key = normalizePriceKey(rule?.key);
     const price = parsePriceCell(rule?.price);
     const start = normalizePriceDate(rule?.start);
     if (!key || price === null || !start) return next;
-    const current = next[key];
+    const current = sheetEntry(next, key);
     const history = current && typeof current === 'object' && Array.isArray(current.history)
         ? current.history.filter(item => normalizePriceDate(item?.start) !== start)
         : [];
     history.push({ start, price });
+    for (const existing of Object.keys(next)) {
+        if (existing !== key && normalizePriceKey(existing) === key) delete next[existing];
+    }
     next[key] = {
         baseline: current && typeof current === 'object' ? parsePriceCell(current.baseline) : parsePriceCell(current),
         history,

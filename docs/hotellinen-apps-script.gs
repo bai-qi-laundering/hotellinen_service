@@ -6,6 +6,9 @@ function createJsonResponse(data) {
 function doOptions(e) {
   return createJsonResponse({ status: 'success' });
 }
+function normalizePriceName(value) {
+  return String(value == null ? '' : value).normalize('NFKC').replace(/[\s\u3000]+/g, ' ').trim();
+}
 function formatDateString(d) {
   if (!d) return "";
   if (d instanceof Date) {
@@ -220,9 +223,9 @@ function doPost(e) {
         const data = priceSheet.getDataRange().getValues();
         let written = 0;
         rows.forEach(function(row) {
-            const hotel = String(row && row[0] != null ? row[0] : '').trim();
-            const dept = String(row && row[1] != null ? row[1] : '').trim();
-            const item = String(row && row[2] != null ? row[2] : '').trim();
+            const hotel = normalizePriceName(row && row[0]);
+            const dept = normalizePriceName(row && row[1]);
+            const item = normalizePriceName(row && row[2]);
             const price = row && row[3];
             const start = formatDateString(row && row[4]);
             if (!hotel || !item || price === '' || price === null || price === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
@@ -230,17 +233,23 @@ function doPost(e) {
             }
             let found = -1;
             for (let i = data.length - 1; i >= 1; i--) {
-                if (String(data[i][0] || '').trim() === hotel
-                    && String(data[i][1] || '').trim() === dept
-                    && String(data[i][2] || '').trim() === item
+                if (normalizePriceName(data[i][0]) === hotel
+                    && normalizePriceName(data[i][1]) === dept
+                    && normalizePriceName(data[i][2]) === item
                     && formatDateString(data[i][4]) === start) {
                     found = i + 1;
                     break;
                 }
             }
             if (found > 0) {
+                priceSheet.getRange(found, 1).setValue(hotel);
+                priceSheet.getRange(found, 2).setValue(dept);
+                priceSheet.getRange(found, 3).setValue(item);
                 priceSheet.getRange(found, 4).setValue(price);
                 priceSheet.getRange(found, 5).setValue(start);
+                data[found - 1][0] = hotel;
+                data[found - 1][1] = dept;
+                data[found - 1][2] = item;
                 data[found - 1][3] = price;
                 data[found - 1][4] = start;
             } else {

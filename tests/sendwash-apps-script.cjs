@@ -30,6 +30,12 @@ test('financePrices appends a dated 價格總表 row and updates the same day in
  assert.equal(dated.length,1);
  assert.equal(dated[0][3],21);
  assert.equal(f.sheets.get('價格總表').rows[1][3],18);
+ const spaced=f.ctx.doPost({postData:{contents:JSON.stringify({type:'financePrices',rows:[['驛館','餐飲部','浴巾 ',22,'2026-12-15']]})}});
+ assert.equal(spaced.status,'success');
+ const spacedDated=f.sheets.get('價格總表').rows.filter(row=>String(row[4]||'')==='2026-12-15');
+ assert.equal(spacedDated.length,1);
+ assert.equal(spacedDated[0][2],'浴巾');
+ assert.equal(spacedDated[0][3],22);
 });
 test('getInventoryData creates only an empty sendwash setting and retains existing template and schedules',()=>{
  const f=fixture(),before=JSON.stringify(f.sheets.get('收送日設定').rows);const response=f.ctx.doGet({parameter:{action:'getInventoryData'}});
