@@ -172,6 +172,11 @@
             rows.push({ baseName: '日航', deptName: '餐廳', hotel: '日航 餐廳', item: '口布' });
             rows.push({ baseName: '驛館', deptName: '法餐', hotel: '驛館 法餐', item: '口布' });
             rows.push({ baseName: '驛館', deptName: '酒吧', hotel: '驛館 酒吧', item: '口布' });
+            for (const hotel of restaurantOnly) {
+                if (!rows.some(row => row.baseName === hotel)) {
+                    rows.push({ baseName: hotel, deptName: '餐廳', hotel: `${hotel} 餐廳`, item: '口布' });
+                }
+            }
             return rows;
         };
 
