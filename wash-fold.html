@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="wash-fold-theme.css?v=20270101-one-item">
     <style>
         body { touch-action: manipulation; }
-        #returnModal, #itemPopup { overflow-y: auto; }
+        #itemPopup { overflow-y: auto; }
     </style>
 </head>
 <body class="pb-10">
@@ -63,30 +63,10 @@
         </div>
     </div>
 
-    <div id="returnModal" class="hidden fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center p-3 z-[10000]" onclick="if(event.target === this) closeReturn()">
-        <div class="p-4 w-full max-w-sm" onclick="event.stopPropagation()">
-            <h2 id="returnTitle" class="text-xl font-black text-blue-900">退回洗滌</h2>
-            <p class="text-sm font-bold text-slate-600 mt-1">數量不能改總數，只把要重洗的件數拆出去。</p>
-            <div class="flex items-center gap-3 mt-3">
-                <span class="font-black">退回</span>
-                <button type="button" class="w-12 h-12 rounded-xl bg-slate-200 text-2xl font-black" onclick="stepReturn(-1)">－</button>
-                <b id="returnQtyLabel" class="text-2xl w-8 text-center">1</b>
-                <span class="font-black">件</span>
-                <button type="button" class="w-12 h-12 rounded-xl bg-slate-200 text-2xl font-black" onclick="stepReturn(1)">＋</button>
-            </div>
-            <div id="reasonChips" class="flex flex-wrap gap-2 mt-3"></div>
-            <input id="returnNote" type="text" placeholder="其他原因可寫在這裡" class="mt-3 w-full rounded-xl border px-3 py-3 font-bold">
-            <div class="mt-4 flex gap-2">
-                <button type="button" onclick="closeReturn()" class="flex-1 py-4 bg-gray-200 rounded-xl font-bold">取消</button>
-                <button type="button" onclick="confirmReturn()" class="flex-1 py-4 bg-amber-600 text-white rounded-xl font-black">確認退回</button>
-            </div>
-        </div>
-    </div>
-
     <script type="module">
-        import { WASH_REWORK_REASONS, WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js?v=20270101-two-stage';
+        import { WASH_STATUS_FOLDED, WASH_STATUS_PARTIAL, WASH_STATUS_PENDING, WASH_STATUS_VOIDED } from './wash-config.js?v=20270101-two-stage';
         import {
-            applyOperatorFold, completeWashRewash, foldBoardColumns, pendingFoldCards, returnWashItem,
+            applyOperatorFold, completeWashRewash, foldBoardColumns, pendingFoldCards,
         } from './wash-flow.js?v=20270101-two-stage';
         import { applyShipGroupWriteback, washGroupInventoryDocIds } from './wash-inventory.js?v=20270101-two-stage';
         import { setupWashPad, washSignaturePath } from './wash-sign.js?v=20270101-wash';
@@ -117,9 +97,6 @@
         let shipKey = '';
         let operatorTarget = null;
         let saving = false;
-        let returnTarget = null;
-        let returnQty = 1;
-        let returnReason = '';
 
         function esc(value) {
             return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -194,9 +171,7 @@
             if (row.kind === 'rewash') {
                 return `<div class="row-actions"><button type="button" data-rewash-done="${esc(row.washId)}" data-item="${esc(row.item)}" class="bg-blue-700 text-white">重洗完成</button></div>`;
             }
-            const available = row.kind === 'open' || row.kind === 'folded';
-            if (!available) return '';
-            return `<div class="row-actions"><button type="button" data-return="${esc(row.washId)}" data-item="${esc(row.item)}" class="bg-amber-100 text-amber-900">退回洗滌</button></div>`;
+            return '';
         }
         function sectionHtml(section, foldedView) {
             const rows = section.rows.map(row => rowHtml(row, foldedView)).join('');
@@ -225,9 +200,6 @@
             </article>`).join('');
             host.querySelectorAll('button.wash-row[data-row]').forEach(button => {
                 button.onclick = () => openOperatorSign(button.dataset.wash, button.dataset.item);
-            });
-            host.querySelectorAll('[data-return]').forEach(button => {
-                button.onclick = () => openReturn(button.dataset.return, button.dataset.item);
             });
             host.querySelectorAll('[data-rewash-done]').forEach(button => {
                 button.onclick = () => finishRewash(button.dataset.rewashDone, button.dataset.item);
@@ -397,59 +369,6 @@
             }
         };
 
-        function openReturn(washId, item) {
-            const record = docs.find(row => row.id === washId);
-            if (!record) return;
-            returnTarget = { washId, item };
-            returnQty = 1;
-            returnReason = '';
-            document.getElementById('returnTitle').textContent = `${record.baseName} ${item} 退回洗滌`;
-            document.getElementById('returnQtyLabel').textContent = '1';
-            document.getElementById('returnNote').value = '';
-            paintReasons();
-            document.getElementById('returnModal').classList.remove('hidden');
-        }
-        window.closeReturn = function() { document.getElementById('returnModal').classList.add('hidden'); };
-        function paintReasons() {
-            document.getElementById('reasonChips').innerHTML = WASH_REWORK_REASONS.map(chip => {
-                const on = returnReason === chip;
-                return `<button type="button" data-reason="${esc(chip)}" class="px-3 py-2 rounded-full font-black border ${on ? 'bg-red-600 text-white border-red-600' : 'bg-red-50 text-red-700 border-red-200'}">${esc(chip)}</button>`;
-            }).join('');
-            document.querySelectorAll('#reasonChips [data-reason]').forEach(button => {
-                button.onclick = () => { returnReason = button.dataset.reason; paintReasons(); };
-            });
-        }
-        window.stepReturn = function(dir) {
-            const record = docs.find(row => row.id === returnTarget?.washId);
-            const line = record?.items?.find(row => row.item === returnTarget.item);
-            const max = line ? Number(line.qty) - Number(line.rewashQty || 0) : 1;
-            returnQty = Math.min(max, Math.max(1, returnQty + dir));
-            document.getElementById('returnQtyLabel').textContent = String(returnQty);
-        };
-        window.confirmReturn = async function() {
-            if (!returnTarget || saving) return;
-            saving = true;
-            try {
-                const stamp = taipeiParts();
-                await saveRecords([returnTarget.washId], record => {
-                    const next = returnWashItem(record, {
-                        item: returnTarget.item,
-                        qty: returnQty,
-                        reason: returnReason,
-                        note: document.getElementById('returnNote').value,
-                        at: `${stamp.date}T${stamp.time}+08:00`,
-                    });
-                    return { items: next.items, status: next.status };
-                });
-                closeReturn();
-                toast('已退回洗滌');
-                render();
-            } catch (error) {
-                showMessage(error.message || '退回失敗');
-            } finally {
-                saving = false;
-            }
-        };
         async function finishRewash(washId, item) {
             if (saving) return;
             saving = true;
