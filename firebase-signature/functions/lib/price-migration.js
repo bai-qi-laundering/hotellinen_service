@@ -1,5 +1,5 @@
 // Plan Firebase → 價格總表 migration. Dry-run by default. Never deletes rows.
-import { parsePriceCell, normalizePriceDate, sheetPricesFromRows } from './price-catalog.js';
+import { parsePriceCell, normalizePriceDate, sheetPricesFromRows, splitPriceKey } from './price-catalog.js';
 import { canonicalCustomerName, customerNameVariants, itemNameVariants, AMBIGUOUS_NAME_NOTES } from './price-aliases.js';
 
 export const PRICE_SHEET_ID = '1AI3RjKdCf5jtLYn7jJf2bYo9e_yaDUdQk7nklzsooBk';
@@ -7,22 +7,7 @@ export const PRICE_SHEET_TAB = '價格總表';
 export const FINANCE_MASTER_URL = 'https://script.google.com/macros/s/AKfycbxkUiqCGa85QiI8P91p4DEnd6exOuQ4VnBt4r-hrrQHImE-3Bg0KO3yVR3_EbG5yHovtA/exec';
 export const FIRESTORE_PROJECT = 'hotel-inventory-3a1ad';
 
-export function splitPriceKey(key) {
-    const text = String(key || '').trim();
-    const cut = text.lastIndexOf('_');
-    if (cut <= 0 || cut === text.length - 1) return null;
-    const hotelLabel = text.slice(0, cut).trim();
-    const item = text.slice(cut + 1).trim();
-    if (!hotelLabel || !item) return null;
-    const space = hotelLabel.indexOf(' ');
-    if (space < 0) return { hotel: hotelLabel, dept: '', item, hotelLabel };
-    return {
-        hotel: hotelLabel.slice(0, space).trim(),
-        dept: hotelLabel.slice(space + 1).trim(),
-        item,
-        hotelLabel,
-    };
-}
+export { splitPriceKey };
 
 function rowHotelLabel(hotel, dept) {
     const name = String(hotel || '').trim();
