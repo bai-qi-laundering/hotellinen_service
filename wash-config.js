@@ -130,14 +130,24 @@ export function hotelDepartments(templateRows) {
     return { hotels, structure };
 }
 
+export function isWashHiddenDepartment(deptName) {
+    const dept = normalizeWashName(deptName);
+    return dept.includes('特處') || dept.includes('回洗');
+}
+
 export function washHotelList(templateRows) {
     const { hotels, structure } = hotelDepartments(templateRows);
     const visible = [];
+    const excluded = [];
     for (const hotel of hotels) {
-        const departments = structure[hotel] || [];
+        const departments = [];
+        for (const dept of structure[hotel] || []) {
+            if (isWashHiddenDepartment(dept)) excluded.push({ hotel, department: dept });
+            else departments.push(dept);
+        }
         if (departments.length) visible.push({ hotel, departments });
     }
-    return { hotels: visible, excluded: [] };
+    return { hotels: visible, excluded };
 }
 
 export function parseWashQty(value) {

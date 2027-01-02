@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    WASH_ITEMS, collectWashItems, isRestaurantDepartment, washHotelList, washItemAlreadyListed,
+    WASH_ITEMS, collectWashItems, isRestaurantDepartment, isWashHiddenDepartment, washHotelList, washItemAlreadyListed,
 } from './wash-config.js';
 
 test('wash item list stays in the requested order', () => {
@@ -41,7 +41,18 @@ test('home list keeps every hotel and department, including restaurants', () => 
         { baseName: '鼎王', deptName: '七賢' },
         { baseName: '鼎王', deptName: '無老鍋' },
         { baseName: '承億', deptName: 'BARKAO' },
+        { baseName: 'H2O', deptName: '特處' },
+        { baseName: 'H2O', deptName: 'H2O 特處' },
+        { baseName: '驛館', deptName: '回洗' },
+        { baseName: '驛館', deptName: '回洗部' },
+        { baseName: '只特處', deptName: '特處' },
     ]);
+    assert.equal(isWashHiddenDepartment('特處'), true);
+    assert.equal(isWashHiddenDepartment('H2O 特處'), true);
+    assert.equal(isWashHiddenDepartment('回洗'), true);
+    assert.equal(isWashHiddenDepartment('回洗部'), true);
+    assert.equal(isWashHiddenDepartment('房務'), false);
+    assert.equal(isWashHiddenDepartment('西餐'), false);
     assert.deepEqual(hotels, [
         { hotel: '驛館', departments: ['房務', '法餐', '酒吧'] },
         { hotel: '夏登', departments: ['餐廳'] },
@@ -49,7 +60,9 @@ test('home list keeps every hotel and department, including restaurants', () => 
         { hotel: '鼎王', departments: ['七賢', '無老鍋'] },
         { hotel: '承億', departments: ['BARKAO'] },
     ]);
-    assert.deepEqual(excluded, []);
+    assert.deepEqual(excluded.map(row => `${row.hotel} ${row.department}`), [
+        '驛館 回洗', '驛館 回洗部', 'H2O 特處', 'H2O H2O 特處', '只特處 特處',
+    ]);
 });
 
 test('submit keeps only qty > 0 and rejects an empty sheet', () => {

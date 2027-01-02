@@ -316,11 +316,22 @@ test('staff pages do not link to the wash admin', async () => {
     assert.equal(washPage.includes('[...WASH_ITEMS, ...extraItems]'), true);
     const washAdmin = fs.readFileSync(new URL('./wash-admin.html', import.meta.url), 'utf8');
     assert.equal(washAdmin.includes('WASH_ITEMS.includes(line.item)'), true);
+    assert.equal(washAdmin.includes('record.department'), true);
     assert.equal(washPage.includes('找不到品項？今日臨時新增'), true);
     assert.equal(washPage.includes('打字或點箭頭'), true);
     assert.equal(washAdmin.includes('作業人簽名'), true);
     assert.equal(washAdmin.includes('出貨人簽名'), true);
     assert.equal(washAdmin.includes('exportWashExcel'), true);
+    const home = fs.readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+    const homeLinks = home.slice(home.indexOf('id="homeView"'), home.indexOf('id="hotelGrid"'));
+    assert.equal(homeLinks.includes('href="wash.html"'), false);
+    assert.equal(homeLinks.includes('href="wash-fold.html"'), true);
+    assert.equal(homeLinks.includes('>折疊</a>'), true);
+    assert.equal(admin.includes('href="wash.html"'), true);
+    assert.equal(fold.includes('退回洗滌'), false);
+    assert.equal(fold.includes('data-return'), false);
+    assert.equal(fold.includes('重洗完成'), true);
+    assert.equal(fold.includes('重洗中'), true);
 });
 
 test('wash admin stays closed until the boss admin page has been opened', () => {
