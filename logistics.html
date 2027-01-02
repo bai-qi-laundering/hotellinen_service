@@ -394,6 +394,15 @@
             await fetchData(false);
         }
 
+        // 這張部門卡的對點設定。併進母飯店的單位（巨蛋一般＝巨蛋的一般處理）設定寫在單位名下，
+        // 入口仍放在母飯店這張部門卡下面，點進去寫進單位自己的對點單。承億、日航另有自己的入口。
+        function sendwashRowFor(dept) {
+            const own = sendwashSettings.find(r => r.hotel === currentHotel && r.department === dept);
+            if (own || currentHotel === '日航' || currentHotel === '承億') return own || null;
+            return sendwashSettings.find(r => r.hotel !== currentHotel && FlowerReceipts.statementParent(r.hotel) === currentHotel &&
+                FlowerReceipts.identity(r.hotel, r.department)?.deptName === dept) || null;
+        }
+
         function renderSendwashLinks() {
             const container = document.getElementById('sendwashLinks');
             if (!container) return;
@@ -447,25 +456,20 @@
                 link.textContent = `填寫送洗對點單｜${dept}`;
                 container.append(link);
             });
-            // 併進母飯店的單位（巨蛋一般＝巨蛋的一般處理）：試算表對點設定寫在單位名下，這裡也要有入口。
-            // 承億、日航另有自己的入口。
+            // 併進母飯店的單位（巨蛋一般）：當天沒有那張部門卡時，跟其他部門一樣放在上面，名稱用母飯店的部門名（一般處理）。
             if (currentHotel !== '日航') {
-                const seenUnits = new Set();
-                const unitRows = sendwashSettings.filter(r => r.hotel !== currentHotel && FlowerReceipts.statementParent(r.hotel) === currentHotel);
-                unitRows.forEach(r => {
-                    const key = JSON.stringify([r.hotel, r.department]);
-                    if (seenUnits.has(key)) return;
-                    seenUnits.add(key);
-                    const link = document.createElement('a');
-                    const url = new URL('sendwash.html', location.href);
+                const shown = new Set([...document.querySelectorAll('[data-sendwash-dept]')].map(el => el.dataset.sendwashDept));
+                sendwashSettings.filter(r => r.hotel !== currentHotel && FlowerReceipts.statementParent(r.hotel) === currentHotel).forEach(r => {
+                    const dept = FlowerReceipts.identity(r.hotel, r.department)?.deptName;
+                    if (!dept || shown.has(dept) || departments.includes(dept)) return;
+                    shown.add(dept);
+                    const link = document.createElement('a'), url = new URL('sendwash.html', location.href);
                     url.searchParams.set('hotel', r.hotel);
                     url.searchParams.set('department', r.department);
                     if (currentDate) url.searchParams.set('date', currentDate);
                     link.href = url.href;
                     link.className = 'block w-full my-3 p-4 bg-white border-2 border-blue-200 text-blue-700 rounded-xl font-bold text-lg text-center';
-                    // 像「休閒中心 特處」一樣寫出單位名稱；同一單位有多個部門時再加部門。
-                    const several = new Set(unitRows.filter(x => x.hotel === r.hotel).map(x => x.department)).size > 1;
-                    link.textContent = `填寫送洗對點單｜${r.hotel}${several ? ' ' + r.department : ''}`;
+                    link.textContent = `填寫送洗對點單｜${dept}`;
                     container.append(link);
                 });
             }
@@ -949,7 +953,7 @@
                 <div class="bg-white p-4 rounded-2xl shadow-md border border-gray-200 mb-6">
                     <div class="bg-gray-800 text-white p-3 -mx-4 -mt-4 mb-3 rounded-t-2xl"><h2 class="text-xl font-black text-center">${dept}</h2></div>
                     ${itemsHtml}${addItemHtml}${actionButton}
-                    ${sendwashSettings.some(r => r.hotel === currentHotel && r.department === dept) ? `<a data-sendwash-dept="${escapeHtml(dept)}" href="sendwash.html?hotel=${encodeURIComponent(currentHotel)}&amp;department=${encodeURIComponent(dept)}" class="block w-full mt-3 p-4 bg-white border-2 border-blue-200 text-blue-700 rounded-xl font-bold text-lg text-center">填寫送洗對點單</a>` : ''}
+                    ${sendwashRowFor(dept) ? `<a data-sendwash-dept="${escapeHtml(dept)}" href="sendwash.html?hotel=${encodeURIComponent(sendwashRowFor(dept).hotel)}&amp;department=${encodeURIComponent(sendwashRowFor(dept).department)}" class="block w-full mt-3 p-4 bg-white border-2 border-blue-200 text-blue-700 rounded-xl font-bold text-lg text-center">填寫送洗對點單</a>` : ''}
                 </div>`;
             }
             
